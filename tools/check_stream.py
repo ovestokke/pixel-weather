@@ -244,20 +244,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seconds', type=float, help='measure for this many seconds instead of smoke testing')
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/pixel-weather')
-    parser.add_argument('--prototype', action='store_true', help='use the reference Python producer instead')
     args = parser.parse_args()
-    if args.prototype:
-        prototype = ROOT / 'prototype'
-        os.environ['PYTHONPATH'] = str(prototype / 'tools')
-        command = [sys.executable, '-B', prototype / 'noctalia/stream.py']
-    else:
-        command = [args.binary.resolve()]
+    command = [args.binary.resolve()]
     if args.seconds is None:
-        smoke(command, *([] if args.prototype else ['--offline']), strict=not args.prototype)
-        if not args.prototype:
-            sigterm_smoke(command)
-            status_smoke(command)
+        smoke(command, '--offline', strict=True)
+        sigterm_smoke(command)
+        status_smoke(command)
     elif args.seconds > 0:
-        benchmark(command, args.seconds, *([] if args.prototype else ['--offline']), strict=not args.prototype)
+        benchmark(command, args.seconds, '--offline', strict=True)
     else:
         parser.error('--seconds must be positive')

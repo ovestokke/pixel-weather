@@ -1,16 +1,16 @@
 # Pixel Weather
 
-Animated Norwegian pixel-art weather engine written in Rust for [Noctalia](https://noctalia.dev/) (Linux `x86_64` and `aarch64`).
+Rust pixel-art weather engine for [Noctalia](https://noctalia.dev/) on Linux (`x86_64` and `aarch64`).
 
-Renders three 256×190 scenes — **Fjord**, **Bryggene**, and **Tjern** — scaled 2× (512×380) with astronomical lighting, live [MET Norway](https://www.met.no/) weather, frozen-water scenes at `<= -4 °C`, and seasonal Christmas lights from 20 December to 4 January.
+It renders three 256×190 Norwegian scenes scaled 2× (512×380) with astronomical lighting and optional [MET Norway](https://www.met.no/) forecasts: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), and Tjern (forest tarn with ducks during the day). At −4 °C or below, the water freezes over with skaters on Nidelva and a roe deer on the tarn. From 20 December to 4 January, Christmas lights appear in each scene.
 
 | Fjord | Bryggene | Tjern |
 | --- | --- | --- |
-| ![Fjord](prototype/previews/landscapes/fjord.gif) | ![Bryggene](prototype/previews/landscapes/bryggene.gif) | ![Tjern](prototype/previews/landscapes/tjern.gif) |
+| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) |
 
 ## Install in Noctalia
 
-The companion Noctalia plugin lives in [`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins) and ships prebuilt static Linux binaries (`x86_64` and `aarch64`) built in GitHub Actions. No Rust toolchain or manual compilation is required:
+The Noctalia plugin lives in [`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins) and bundles prebuilt static Linux binaries (`x86_64` and `aarch64`) from GitHub Actions. You do not need Rust or Cargo to install it:
 
 ```sh
 noctalia msg plugins source add ovestokke git \
@@ -18,7 +18,7 @@ noctalia msg plugins source add ovestokke git \
 noctalia msg plugins enable ovestokke/pixel-weather
 ```
 
-Add the **Pixel Weather** bar widget in Noctalia's bar editor, then open **Settings → Plugins → Pixel Weather** to choose a motif (`fjord`, `bryggene`, or `tjern`), set your location (or follow Noctalia's location), and enable MET Norway forecasts.
+Add the Pixel Weather widget in Noctalia's bar editor, then open Settings → Plugins → Pixel Weather to choose a scene motif, pick Celsius or Kelvin, set your coordinates (optional), and turn on MET Norway forecasts.
 
 To update later:
 
@@ -26,27 +26,24 @@ To update later:
 noctalia msg plugins update ovestokke
 ```
 
-## Features
+## Previews
 
-- **Three motifs:** `fjord` (coastal fjord with sailboat and calm-weather kayaker), `bryggene` (Trondheim wharves along Nidelva with bridge walkers, gliding birds, and chilly-weather chimney smoke), and `tjern` (forest tarn with daytime ducks and evening fireflies).
-- **Live weather and lighting:** real sun/moon elevation and twilight for your coordinates, plus clouds, rain, snow, fog, thunder, and wind-driven waves from MET Norway Locationforecast 2.0 (`compact`).
-- **Temperature units:** supports **Celsius** (`--temp-unit c`, default) and **Kelvin** (`--temp-unit k`, e.g. `277K`). Fahrenheit is intentionally forbidden.
-- **Winter & holiday states:** below −4 °C the water freezes (quiet ice on the fjord, ice skaters on Nidelva, roe deer on the tarn); from 20 December to 4 January seasonal holiday lights appear.
-- **Interactive hour preview:** clicking any hour bar in Noctalia switches the scene to that forecast hour immediately without restarting the process or making new network requests.
-- **Low overhead:** runs only while the panel is open (~0.2–0.3% of one CPU core, ~4–5 MiB RSS at 12 fps), disconnects and cleans up on panel close or `SIGTERM`/`SIGINT`.
+| Bryggene (night snow) | Fjord (Kelvin) |
+| --- | --- |
+| ![Bryggene night snow](previews/bryggene-snow.png) | ![Fjord in Kelvin](previews/fjord-kelvin.png) |
 
 ## Prebuilt releases
 
-Signed `v*` tags trigger [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests statically linked musl binaries on native `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners and publishes them to [GitHub Releases](https://github.com/ovestokke/pixel-weather/releases):
+Signed `v*` tags trigger [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests statically linked musl executables on native `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners and publishes them to [GitHub Releases](https://github.com/ovestokke/pixel-weather/releases):
 
 - `pixel-weather-linux-x86_64`
 - `pixel-weather-linux-aarch64`
 - `SHA256SUMS`, `VERSION`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`
 - `pixel-weather-linux-release.tar.gz`
 
-[`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins) syncs new engine releases into its `pixel-weather/bin/` bundle automatically via GitHub Actions.
+[`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins) syncs new releases into `pixel-weather/bin/` automatically via GitHub Actions.
 
-## CLI & protocol
+## CLI and protocol
 
 ```sh
 pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] \
@@ -54,45 +51,42 @@ pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] \
   [--offline | --fixture | --met-user-agent UA]
 ```
 
-- `MOTIF`: `fjord`, `bryggene`, or `tjern`.
-- `--lat` and `--lon` must be provided together as a pair.
-- `--temp-unit`: `c` (Celsius, default) or `k` (Kelvin). Passing `f`/`fahrenheit` is rejected.
-- **Pixel stream v1:** serves a private `0600` `AF_UNIX` `SOCK_SEQPACKET` socket with a sealed (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`) RGBA8 shared memory buffer at 512×380, one frame per client request.
-- **Status & hour selection (`--status`):** writes `SOCKET_PATH.json` with current weather, 25 hourly points, 7-day samples, and the active panel theme palette; reads atomically written `SOCKET_PATH.hour` (`<unix-timestamp>` or `now`) to preview hours.
-- **MET cache:** preloads any cached forecast from `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`) before the first frame, respects `Expires`, `Cache-Control`, `Retry-After`, and `If-Modified-Since`, and never makes network requests in `--offline` or `--fixture` mode.
+- `MOTIF` is `fjord`, `bryggene`, or `tjern`.
+- `--lat` and `--lon` must be given together.
+- `--temp-unit` accepts `c` (Celsius, default) or `k` (Kelvin). Fahrenheit is rejected.
+- The Linux adapter serves a private `0600` `AF_UNIX` `SOCK_SEQPACKET` socket with a sealed (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`) RGBA8 shared buffer at 512×380, one frame per client request. It exits and cleans up its socket files on disconnect, `SIGTERM`, or `SIGINT`.
+- With `--status`, the engine writes `SOCKET_PATH.json` (current weather, 25 hourly points, 7-day samples, and active panel theme) and reads atomically written `SOCKET_PATH.hour` (`<unix-timestamp>` or `now`) to preview hours without restarting.
+- MET Locationforecast 2.0 (`compact`) responses are preloaded from `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`) before the first frame. `--offline` and `--fixture` never touch the network.
 
 ## Build and test from source
 
-Requires Rust 1.88 or newer on Linux. Running the pixel-exact reference checks also requires Python 3 and Pillow 12.1+.
+Requires Rust 1.88 or newer on Linux. Running the private-socket stream check also requires Python 3 and Pillow 12.1+.
 
 ```sh
-cargo test --release
-cargo build --release --bins --examples
-python3 tools/export_fjord.py --check target/release/examples/dump_fjord
-python3 tools/export_bryggene.py --check target/release/examples/dump_bryggene
-python3 tools/export_tjern.py --check target/release/examples/dump_tjern
+cargo test --locked --release
+cargo build --locked --release
 python3 tools/check_stream.py
 ```
 
-Build a static musl release locally (requires `musl-tools` and the matching Rust musl target):
+To build a static musl binary locally (requires `musl-tools` and the matching Rust musl target):
 
 ```sh
 sh tools/build_linux_release.sh x86_64 target/release-musl-x86_64
 ```
 
-See [`docs/motifs.md`](docs/motifs.md) for the artwork brief, palette rules, and how to add or modify motifs.
+See [`docs/motifs.md`](docs/motifs.md) for the pixel-art brief and palette rules.
 
 ## Repository layout
 
-- `src/` — platform-independent Rust renderer, astronomical/weather logic, MET client, and Linux pixel-stream adapter.
-- `assets/<motif>/` — embedded indexed artwork layers and palettes for `fjord`, `bryggene`, and `tjern`.
-- `tools/` — reference pixel checks, private-socket stream test (`check_stream.py`), static release build scripts, and third-party license collector.
-- `prototype/` — preserved Python reference renderer and preview exports used by the pixel-exact regression tests.
+- `src/` — Rust renderer, astronomical lighting, weather effects, MET client, and Linux pixel-stream adapter.
+- `assets/<motif>/` — embedded indexed layers and palettes for `fjord`, `bryggene`, and `tjern`.
+- `previews/` — animated GIF and static PNG previews of all three motifs.
+- `tools/` — private-socket stream test (`check_stream.py`), static release builder, and license notice collector.
 
-## Attribution and license
+## License and credits
 
-MIT licensed — see [`LICENSE`](LICENSE). All code and pixel artwork in this repository are 100% original.
+MIT licensed; see [`LICENSE`](LICENSE).
 
-The initial concept of a live pixel-art weather landscape following the sky and forecast was inspired by an X/Twitter post by [Aaditya Chowdhury](https://x.com/AadiChowdhury7).
+Weather data comes from [MET Norway](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and is subject to the [MET API Terms of Service](https://api.met.no/doc/TermsOfService).
 
-Weather data from the [Norwegian Meteorological Institute](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [MET API Terms of Service](https://api.met.no/doc/TermsOfService).
+All code and pixel art are original and MIT licensed, conceptually inspired by an X/Twitter post by Aaditya Chowdhury.

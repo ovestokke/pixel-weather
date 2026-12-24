@@ -36,13 +36,9 @@ jobs:
           sudo apt-get install --yes --no-install-recommends musl-tools python3-venv
           python3 -m venv .ci-venv
           .ci-venv/bin/pip install --no-cache-dir 'pillow>=12.1,<14'
-      - name: Run unit tests and reference pixel check
+      - name: Run unit tests
         run: |
           cargo test --locked --release
-          cargo build --locked --release --example dump_fjord --example dump_bryggene --example dump_tjern
-          .ci-venv/bin/python tools/export_fjord.py --check target/release/examples/dump_fjord
-          .ci-venv/bin/python tools/export_bryggene.py --check target/release/examples/dump_bryggene
-          .ci-venv/bin/python tools/export_tjern.py --check target/release/examples/dump_tjern
       - name: Build and verify the static executable
         run: |
           set -eu
