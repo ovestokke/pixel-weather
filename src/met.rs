@@ -4,8 +4,10 @@ use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pixel_weather::weather::{Conditions, Precipitation, Sky};
@@ -14,11 +16,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::options::{Mode, Options};
 
-const ENDPOINT: &str = "https://api.met.no/weatherapi/locationforecast/2.0/complete";
+const ENDPOINT: &str = "https://api.met.no/weatherapi/locationforecast/2.0/compact";
 const UPDATE: Duration = Duration::from_secs(30);
 const BODY_LIMIT: u64 = 512 * 1024;
 const RETRY: i64 = 15 * 60;
+const NETWORK_RETRY: i64 = 60;
 const DEFAULT_CACHE_TIME: i64 = 30 * 60;
+const MAX_CACHE_TTL: i64 = 24 * 3600;
 const MAX_STALE: i64 = 48 * 3600;
 // Give the panel enough UTC points to group seven future local days, even at DST.
 const DAILY_WINDOW: i64 = 8 * 86400 + 2 * 3600;
@@ -135,6 +139,7 @@ pub(crate) struct Weather {
     current: Update,
     request_stop: Option<mpsc::Sender<()>>,
     updates: Option<Receiver<Update>>,
+    write_guard: Option<Arc<Mutex<()>>>,
 }
 
 impl Weather {
@@ -152,6 +157,7 @@ impl Weather {
             current,
             request_stop: None,
             updates: None,
+            write_guard: None,
         };
         if let Mode::Met(user_agent) = options.mode {
             let home = env::var_os("XDG_CACHE_HOME")
@@ -165,6 +171,12 @@ impl Weather {
             let dir = home.join("pixel-weather");
             let key = format!("forecast-{lat:.4}-{lon:.4}");
             let url = format!("{ENDPOINT}?lat={lat:.4}&lon={lon:.4}");
+            let now = unix_now();
+            // Load any cached forecast before the first frame so reopening does not flash clear sky.
+            let mut cache = read_cache(&dir.join(format!("{key}.json")), now);
+            weather.current = cache.snapshot(now, false);
+            let write_guard = Arc::new(Mutex::new(()));
+            let worker_guard = Arc::clone(&write_guard);
             let (sender, updates) = mpsc::channel();
             let (request_stop, stop) = mpsc::channel();
             std::thread::Builder::new()
@@ -177,20 +189,29 @@ impl Weather {
                         .timeout_global(Some(Duration::from_secs(6)))
                         .build()
                         .new_agent();
-                    let mut cache = read_cache(&dir.join(format!("{key}.json")));
                     let mut verified = false;
+                    let mut first = true;
                     loop {
                         let now = unix_now();
                         // Publish cached data before a potentially slow network request.
-                        if sender.send(cache.snapshot(now, verified)).is_err() {
+                        if !first && sender.send(cache.snapshot(now, verified)).is_err() {
                             break;
                         }
+                        first = false;
                         if now >= cache.retry_at.max(cache.expires) {
-                            match update(&dir, &key, &agent, &url, &mut cache, now) {
+                            match update(
+                                &dir,
+                                &key,
+                                &agent,
+                                &url,
+                                &mut cache,
+                                now,
+                                Some(&worker_guard),
+                            ) {
                                 Ok(fetched) => verified |= fetched,
                                 Err(err) => {
                                     eprintln!("pixel-weather: MET update: {err}");
-                                    cache.retry_at = cache.retry_at.max(now + RETRY);
+                                    cache.retry_at = cache.retry_at.max(now + NETWORK_RETRY);
                                 }
                             }
                             if sender.send(cache.snapshot(unix_now(), verified)).is_err() {
@@ -204,6 +225,7 @@ impl Weather {
                 })?;
             weather.request_stop = Some(request_stop);
             weather.updates = Some(updates);
+            weather.write_guard = Some(write_guard);
         }
         Ok(weather)
     }
@@ -266,6 +288,10 @@ impl Drop for Weather {
     fn drop(&mut self) {
         if let Some(tx) = &self.request_stop {
             let _ = tx.send(());
+        }
+        // Wait for any in-progress local cache write to finish without blocking on network I/O.
+        if let Some(guard) = &self.write_guard {
+            drop(guard.lock());
         }
     }
 }
@@ -377,6 +403,16 @@ struct Hour {
 }
 
 impl Cache {
+    fn clamp_timestamps(&mut self, now: i64) {
+        let cap = now.saturating_add(MAX_CACHE_TTL);
+        if self.expires > cap {
+            self.expires = now;
+        }
+        if self.retry_at > cap {
+            self.retry_at = now;
+        }
+    }
+
     fn snapshot(&self, now: i64, verified: bool) -> Update {
         let hour = self.current(now);
         let state = match hour {
@@ -386,19 +422,24 @@ impl Cache {
             None if verified || now < self.retry_at.max(self.expires) => State::Unavailable,
             None => State::Loading,
         };
-        let start = hour.map_or(now, |h| h.at);
-        let (hourly, daily_samples) = if self.within_stale_limit(now) {
-            let begin = self.hours.partition_point(|h| h.at < start);
-            let hour_end = self.hours.partition_point(|h| h.at <= now + 24 * 3600);
-            let day_end = self.hours.partition_point(|h| h.at <= now + DAILY_WINDOW);
+        let (hourly, daily_samples) = if let Some(h) = hour
+            && self.within_stale_limit(now)
+        {
+            let begin = self.hours.partition_point(|p| p.at < h.at);
+            let hour_end = self
+                .hours
+                .partition_point(|p| p.at <= now.saturating_add(24 * 3600));
+            let day_end = self
+                .hours
+                .partition_point(|p| p.at <= now.saturating_add(DAILY_WINDOW));
             (
-                self.hours[begin..hour_end]
+                self.hours[begin..hour_end.max(begin)]
                     .iter()
                     .map(ForecastPoint::from_hour)
                     .collect(),
-                self.hours[begin..day_end]
+                self.hours[begin..day_end.max(begin)]
                     .iter()
-                    .map(|h| DailySample::new(h.at, h.temperature, &h.symbol))
+                    .map(|p| DailySample::new(p.at, p.temperature, &p.symbol))
                     .collect(),
             )
         } else {
@@ -494,9 +535,9 @@ struct InstantData {
 }
 #[derive(Deserialize)]
 struct Details {
-    air_temperature: f32,
-    cloud_area_fraction: f32,
-    wind_speed: f32,
+    air_temperature: Option<f32>,
+    cloud_area_fraction: Option<f32>,
+    wind_speed: Option<f32>,
     wind_from_direction: Option<f32>,
 }
 #[derive(Deserialize)]
@@ -517,8 +558,19 @@ fn normalize(body: &[u8]) -> Result<Vec<Hour>, Error> {
     let raw: Forecast = serde_json::from_slice(body)?;
     let mut hours = Vec::new();
     for entry in raw.properties.timeseries {
-        let at = chrono::DateTime::parse_from_rfc3339(&entry.time)?.timestamp();
+        let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&entry.time) else {
+            continue;
+        };
         let data = entry.data;
+        let d = data.instant.details;
+        let (Some(temperature), Some(cloud), Some(wind)) =
+            (d.air_temperature, d.cloud_area_fraction, d.wind_speed)
+        else {
+            continue;
+        };
+        if !temperature.is_finite() || !cloud.is_finite() || !wind.is_finite() {
+            continue;
+        }
         let periods = [data.next_1_hours, data.next_6_hours, data.next_12_hours];
         let symbol = periods
             .iter()
@@ -529,19 +581,21 @@ fn normalize(body: &[u8]) -> Result<Vec<Hour>, Error> {
         let amount = periods
             .iter()
             .zip([1.0, 6.0, 12.0])
-            .find_map(|(p, span)| Some(p.as_ref()?.details.as_ref()?.precipitation_amount? / span))
+            .find_map(|(p, span)| {
+                let raw = p.as_ref()?.details.as_ref()?.precipitation_amount?;
+                raw.is_finite().then_some(raw / span)
+            })
             .unwrap_or(0.0)
             .max(0.0);
-        let d = data.instant.details;
         hours.push(Hour {
-            at,
-            cloud: d.cloud_area_fraction,
-            wind: d.wind_speed,
+            at: dt.timestamp(),
+            cloud,
+            wind,
             wind_from_deg: d
                 .wind_from_direction
-                .filter(|v| (0.0..=360.0).contains(v))
+                .filter(|v| v.is_finite() && (0.0..=360.0).contains(v))
                 .map(|v| v.rem_euclid(360.0)),
-            temperature: d.air_temperature,
+            temperature,
             amount,
             symbol,
         });
@@ -564,11 +618,26 @@ pub(crate) fn unix_now() -> i64 {
     epoch(SystemTime::now())
 }
 
-fn read_cache(path: &Path) -> Cache {
-    File::open(path)
+fn read_cache(path: &Path, now: i64) -> Cache {
+    let mut cache: Cache = File::open(path)
         .ok()
         .and_then(|file| serde_json::from_reader(BufReader::new(file.take(BODY_LIMIT))).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    cache.clamp_timestamps(now);
+    cache
+}
+
+enum FetchError {
+    Network(Error),
+    Http(Error),
+}
+
+impl From<FetchError> for Error {
+    fn from(err: FetchError) -> Self {
+        match err {
+            FetchError::Network(err) | FetchError::Http(err) => err,
+        }
+    }
 }
 
 fn update(
@@ -578,12 +647,14 @@ fn update(
     url: &str,
     cache: &mut Cache,
     now: i64,
+    write_guard: Option<&Mutex<()>>,
 ) -> Result<bool, Error> {
     fs::create_dir_all(dir)?;
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
+        .mode(0o600)
         .open(dir.join(format!("{key}.lock")))?;
     // SAFETY: the live fd remains locked until the File is dropped.
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
@@ -594,40 +665,63 @@ fn update(
         return Err(err.into());
     }
     let path = dir.join(format!("{key}.json"));
-    *cache = read_cache(&path);
+    *cache = read_cache(&path, now);
     if now < cache.retry_at.max(cache.expires) {
         return Ok(false);
     }
     // Persist a cooldown before going online. Closing the panel while the
     // response is in flight must not immediately trigger the same request again.
-    cache.retry_at = now + 60;
-    write_cache(&path, cache)?;
+    cache.retry_at = now + NETWORK_RETRY;
+    write_cache(&path, cache, write_guard)?;
     let result = fetch(agent, url, cache, now);
-    if result.is_err() {
-        cache.retry_at = cache.retry_at.max(now + RETRY);
+    match &result {
+        Ok(()) => {}
+        Err(FetchError::Network(_)) => {
+            cache.retry_at = cache.retry_at.max(now + NETWORK_RETRY);
+        }
+        Err(FetchError::Http(_)) => {
+            cache.retry_at = cache.retry_at.max(now + RETRY);
+        }
     }
-    write_cache(&path, cache)?;
-    result.map(|()| true)
+    cache.clamp_timestamps(now);
+    write_cache(&path, cache, write_guard)?;
+    result.map(|()| true).map_err(Into::into)
 }
 
-fn write_cache(path: &Path, cache: &Cache) -> Result<(), Error> {
-    let tmp = path.with_extension("tmp");
-    let mut file = BufWriter::new(File::create(&tmp)?);
-    serde_json::to_writer(&mut file, cache)?;
-    file.flush()?;
-    drop(file);
-    fs::rename(tmp, path)?;
-    Ok(())
+fn write_cache(path: &Path, cache: &Cache, guard: Option<&Mutex<()>>) -> Result<(), Error> {
+    let _locked = guard.map(|m| m.lock());
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".tmp.{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| -> Result<(), Error> {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, cache)?;
+        writer.flush()?;
+        drop(writer);
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
-fn fetch(agent: &ureq::Agent, url: &str, cache: &mut Cache, now: i64) -> Result<(), Error> {
+fn fetch(agent: &ureq::Agent, url: &str, cache: &mut Cache, now: i64) -> Result<(), FetchError> {
     let mut request = agent.get(url);
     if let Some(value) = &cache.last_modified
         && httpdate::parse_http_date(value).is_ok_and(|time| epoch(time) <= now)
     {
         request = request.header("If-Modified-Since", value);
     }
-    let mut response = request.call()?;
+    let mut response = request
+        .call()
+        .map_err(|err| FetchError::Network(err.into()))?;
     let headers = response.headers();
     let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
     let date = |name| {
@@ -635,29 +729,40 @@ fn fetch(agent: &ureq::Agent, url: &str, cache: &mut Cache, now: i64) -> Result<
             .and_then(|v| httpdate::parse_http_date(v).ok())
             .map(epoch)
     };
-    let expiry = date("Expires");
-    let max_age = header("Cache-Control")
-        .into_iter()
-        .flat_map(|v| v.split(','))
-        .filter_map(|v| {
-            v.trim()
-                .strip_prefix("max-age=")?
-                .trim_matches('"')
-                .parse::<i64>()
-                .ok()
-        })
-        .max()
-        .map(|age| date("Date").unwrap_or(now).saturating_add(age));
+    let mut no_cache = false;
+    let mut max_age = None;
+    if let Some(cc) = header("Cache-Control") {
+        for directive in cc.split(',') {
+            let trimmed = directive.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if lower == "no-store" || lower == "no-cache" {
+                no_cache = true;
+            } else if let Some(raw) = lower.strip_prefix("max-age=")
+                && let Ok(age) = raw.trim_matches('"').parse::<i64>()
+                && age >= 0
+            {
+                let candidate = date("Date").unwrap_or(now).saturating_add(age);
+                max_age = Some(max_age.map_or(candidate, |prev: i64| prev.max(candidate)));
+            }
+        }
+    }
+    let expiry = (!no_cache).then(|| date("Expires")).flatten();
+    if no_cache {
+        max_age = None;
+    }
+    let cap = now.saturating_add(MAX_CACHE_TTL);
     let expires = expiry
         .into_iter()
         .chain(max_age)
         .max()
-        .unwrap_or(now + DEFAULT_CACHE_TIME);
+        .unwrap_or(now + DEFAULT_CACHE_TIME)
+        .clamp(now + NETWORK_RETRY, cap);
     let last_modified = header("Last-Modified")
         .filter(|_| date("Last-Modified").is_some_and(|at| at <= now))
         .map(String::from);
     let retry_after = header("Retry-After")
         .and_then(|value| value.parse::<i64>().ok())
+        .filter(|&delta| delta >= 0)
         .map(|delta| now.saturating_add(delta))
         .or_else(|| date("Retry-After"));
     // Respect cache headers even when a response was truncated or unusable.
@@ -666,7 +771,8 @@ fn fetch(agent: &ureq::Agent, url: &str, cache: &mut Cache, now: i64) -> Result<
         .chain(max_age)
         .chain(retry_after)
         .max()
-        .unwrap_or(now);
+        .unwrap_or(now)
+        .min(cap);
     match response.status().as_u16() {
         304 if !cache.hours.is_empty() => {
             cache.expires = expires;
@@ -684,22 +790,23 @@ fn fetch(agent: &ureq::Agent, url: &str, cache: &mut Cache, now: i64) -> Result<
                 .body_mut()
                 .with_config()
                 .limit(BODY_LIMIT)
-                .read_to_vec()?;
-            cache.hours = normalize(&body)?;
+                .read_to_vec()
+                .map_err(|err| FetchError::Http(err.into()))?;
+            cache.hours = normalize(&body).map_err(FetchError::Http)?;
             cache.expires = expires;
             cache.last_modified = last_modified;
         }
         status => {
             let minimum = match status {
                 429 => 3600,
-                400 | 401 | 403 => 86400,
+                400 | 401 | 403 => MAX_CACHE_TTL,
                 _ => RETRY,
             };
-            cache.retry_at = cache.retry_at.max(now + minimum);
-            return Err(format!("HTTP {status}").into());
+            cache.retry_at = cache.retry_at.max(now + minimum).min(cap);
+            return Err(FetchError::Http(format!("HTTP {status}").into()));
         }
     }
-    cache.retry_at = cache.retry_at.max(now + 60);
+    cache.retry_at = cache.retry_at.max(now + NETWORK_RETRY).min(cap);
     Ok(())
 }
 
@@ -845,11 +952,11 @@ mod tests {
         let mut cache = Cache::default();
         let key = "forecast-63.4305-10.3951";
         for offset in [0, 60, 600] {
-            update(&dir, key, &agent, &url, &mut cache, start + offset).unwrap();
+            update(&dir, key, &agent, &url, &mut cache, start + offset, None).unwrap();
             assert_eq!(cache.expires, start + if offset < 600 { 600 } else { 1200 });
             assert!(cache.current(start + offset).unwrap().conditions().thunder);
         }
-        assert!(update(&dir, key, &agent, &url, &mut cache, start + 1200).is_err());
+        assert!(update(&dir, key, &agent, &url, &mut cache, start + 1200, None).is_err());
         assert!(cache.current(start + 1200).unwrap().conditions().thunder);
         assert_eq!(cache.retry_at, start + 4800);
         let timeline = cache.snapshot(start + 1200, false);
@@ -867,8 +974,49 @@ mod tests {
                 .symbol_code,
             "lightsleet"
         );
-        update(&dir, key, &agent, &url, &mut cache, start + 1600).unwrap();
+        update(&dir, key, &agent, &url, &mut cache, start + 1600, None).unwrap();
         assert!(cache.current(start + 1200 + MAX_STALE + 1).is_none());
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn skips_incomplete_entries_and_clamps_future_cache_locks() {
+        let partial = br#"{"properties":{"timeseries":[
+          {"time":"2025-01-01T00:00:00Z","data":{"instant":{"details":{"air_temperature":2}}}},
+          {"time":"2025-01-01T01:00:00Z","data":{"instant":{"details":{
+            "air_temperature":3,"cloud_area_fraction":40,"wind_speed":5}},
+            "next_1_hours":{"summary":{"symbol_code":"fair_day"}}}}
+        ]}}"#;
+        let hours = normalize(partial).unwrap();
+        assert_eq!(hours.len(), 1);
+        assert_eq!(hours[0].symbol, "fair_day");
+
+        let now = 1_750_507_200;
+        let mut cache = Cache {
+            expires: now + 30 * 86400,
+            retry_at: now + 30 * 86400,
+            ..Cache::default()
+        };
+        cache.clamp_timestamps(now);
+        assert_eq!(cache.expires, now);
+        assert_eq!(cache.retry_at, now);
+
+        // Unavailable snapshot without current hour must not return stray future lists.
+        let far_future = Cache {
+            expires: now + 3600,
+            hours: vec![Hour {
+                at: now + 12 * 3600,
+                cloud: 50.0,
+                wind: 4.0,
+                wind_from_deg: None,
+                temperature: 5.0,
+                amount: 0.0,
+                symbol: "cloudy".into(),
+            }],
+            ..Cache::default()
+        };
+        let snap = far_future.snapshot(now, true);
+        assert!(snap.state == State::Unavailable);
+        assert!(snap.current.is_none() && snap.hourly.is_empty() && snap.daily_samples.is_empty());
     }
 }

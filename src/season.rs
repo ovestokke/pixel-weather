@@ -21,7 +21,7 @@ impl Season {
 
 // Fjord's approved art has no pixels at palette index 17. The lit tips below
 // are attached to the spruce rooted at (28, 181), not to the water behind it.
-const AMBER: u8 = 17;
+pub(crate) const AMBER: u8 = 17;
 const LIGHTS: [(usize, usize); 8] = [
     (28, 152),
     (26, 154),

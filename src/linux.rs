@@ -5,10 +5,11 @@ use std::io::{self, Read, Write};
 use std::mem::{MaybeUninit, offset_of, size_of};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use pixel_weather::{
@@ -23,6 +24,68 @@ const REQUEST: [u8; 8] = [2, 0, 0, 0, 0, 0, 0, 0];
 const FRAME: [u8; 8] = [2, 0, 0, 0, 0, 0, 0, 0];
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PERIOD: Duration = Duration::from_nanos(83_333_334); // at most 12 fps
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn handle_stop(_sig: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+fn install_signal_handlers() {
+    STOP.store(false, Ordering::Relaxed);
+    // SAFETY: sigaction with an async-signal-safe handler and empty mask.
+    // Leaving sa_flags = 0 (no SA_RESTART) lets blocking syscalls return EINTR
+    // so Drop runs and removes socket, status, and selection files cleanly.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = handle_stop as *const () as libc::sighandler_t;
+        libc::sigemptyset(&raw mut action.sa_mask);
+        action.sa_flags = 0;
+        let _ = libc::sigaction(libc::SIGTERM, &raw const action, ptr::null_mut());
+        let _ = libc::sigaction(libc::SIGINT, &raw const action, ptr::null_mut());
+    }
+}
+
+fn stopping() -> bool {
+    STOP.load(Ordering::Relaxed)
+}
+
+fn sleep_interruptible(duration: Duration) {
+    let req = libc::timespec {
+        tv_sec: duration.as_secs() as libc::time_t,
+        tv_nsec: duration.subsec_nanos() as libc::c_long,
+    };
+    // SAFETY: req is a valid initialized timespec; null rem is permitted by POSIX.
+    unsafe {
+        let _ = libc::nanosleep(&raw const req, ptr::null_mut());
+    }
+}
+
+fn accept_one(server: &UnixListener) -> io::Result<Option<UnixStream>> {
+    loop {
+        if stopping() {
+            return Ok(None);
+        }
+        // SAFETY: server owns a live listening fd; null peer pointers are valid.
+        let fd = unsafe {
+            libc::accept4(
+                server.as_raw_fd(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                libc::SOCK_CLOEXEC,
+            )
+        };
+        if fd >= 0 {
+            // SAFETY: accept4 returned a fresh owned file descriptor.
+            return Ok(Some(unsafe { UnixStream::from_raw_fd(fd) }));
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(err);
+    }
+}
 
 fn check(result: libc::c_int) -> io::Result<libc::c_int> {
     if result == -1 {
@@ -41,6 +104,7 @@ impl Drop for BoundPath<'_> {
 }
 
 pub fn serve(path: &Path, options: Options) -> io::Result<()> {
+    install_signal_handlers();
     let name = path.as_os_str().as_bytes();
     // SAFETY: sockaddr_un is a plain C struct; zero fills its path with NULs.
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
@@ -68,6 +132,7 @@ pub fn serve(path: &Path, options: Options) -> io::Result<()> {
         server
     };
     let _bound = BoundPath(path); // Only unlink a path we successfully bound.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     let timeout = libc::timeval {
         tv_sec: TIMEOUT.as_secs() as _,
         tv_usec: 0,
@@ -84,9 +149,11 @@ pub fn serve(path: &Path, options: Options) -> io::Result<()> {
         check(libc::listen(server.as_raw_fd(), 1))?;
     }
     let status = options.status.then(|| StatusFile::new(path));
-    let result = server
-        .accept()
-        .and_then(|(client, _)| stream(client, options, status));
+    let result = match accept_one(&server) {
+        Ok(Some(client)) => stream(client, options, status),
+        Ok(None) => Ok(()),
+        Err(err) => Err(err),
+    };
     match result {
         Err(err)
             if matches!(
@@ -95,7 +162,7 @@ pub fn serve(path: &Path, options: Options) -> io::Result<()> {
                     | io::ErrorKind::TimedOut
                     | io::ErrorKind::BrokenPipe
                     | io::ErrorKind::ConnectionReset
-            ) =>
+            ) || (err.kind() == io::ErrorKind::Interrupted && stopping()) =>
         {
             Ok(())
         }
@@ -119,7 +186,7 @@ impl Mapping {
             check(libc::fcntl(
                 raw,
                 libc::F_ADD_SEALS,
-                libc::F_SEAL_SHRINK | libc::F_SEAL_GROW,
+                libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL,
             ))?;
             let ptr = libc::mmap(
                 ptr::null_mut(),
@@ -158,6 +225,9 @@ fn recv_is(client: &mut UnixStream, expected: &[u8; 8]) -> io::Result<bool> {
     // One read per packet. The extra byte lets us reject oversized packets.
     let mut buf = [0; 9];
     loop {
+        if stopping() {
+            return Ok(false);
+        }
         match client.read(&mut buf) {
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Ok(n) => return Ok(&buf[..n] == expected),
@@ -185,6 +255,7 @@ fn send_packet(client: &UnixStream, bytes: &[u8], fd: Option<RawFd>) -> io::Resu
             assert!(msg.msg_controllen as usize <= size_of::<[usize; 4]>());
             msg.msg_control = control.as_mut_ptr().cast();
             let hdr = libc::CMSG_FIRSTHDR(&msg);
+            assert!(!hdr.is_null());
             (*hdr).cmsg_len = libc::CMSG_LEN(width) as _;
             (*hdr).cmsg_level = libc::SOL_SOCKET;
             (*hdr).cmsg_type = libc::SCM_RIGHTS;
@@ -196,7 +267,7 @@ fn send_packet(client: &UnixStream, bytes: &[u8], fd: Option<RawFd>) -> io::Resu
         let n = unsafe { libc::sendmsg(client.as_raw_fd(), &msg, libc::MSG_NOSIGNAL) };
         if n == -1 {
             let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
+            if err.kind() == io::ErrorKind::Interrupted && !stopping() {
                 continue;
             }
             return Err(err);
@@ -231,20 +302,56 @@ impl StatusFile {
         }
     }
 
-    fn selected(&self) -> Option<i64> {
+    fn read_selection_once(&self) -> Option<Result<Option<i64>, ()>> {
         let mut file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
             .open(&self.selection)
             .ok()?;
         let meta = file.metadata().ok()?;
-        let mut buf = [0; 40];
-        if !meta.is_file() || meta.len() > buf.len() as u64 {
-            return None;
+        if !meta.is_file() {
+            return Some(Ok(None));
         }
-        let text = &mut buf[..meta.len() as usize];
-        file.read_exact(text).ok()?;
-        std::str::from_utf8(text).ok()?.trim().parse().ok()
+        let mut buf = [0u8; 41];
+        let mut total = 0;
+        loop {
+            match file.read(&mut buf[total..]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total += n;
+                    if total == buf.len() {
+                        return Some(Ok(None));
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return Some(Err(())),
+            }
+        }
+        let text = match std::str::from_utf8(&buf[..total]) {
+            Ok(s) => s.trim(),
+            Err(_) => return Some(Err(())),
+        };
+        if text.is_empty() {
+            return Some(Err(()));
+        }
+        if text.eq_ignore_ascii_case("now") {
+            return Some(Ok(None));
+        }
+        match text.parse::<i64>() {
+            Ok(ts) => Some(Ok(Some(ts))),
+            Err(_) => Some(Err(())),
+        }
+    }
+
+    fn selected(&self) -> Option<i64> {
+        match self.read_selection_once()? {
+            Ok(value) => value,
+            Err(()) => {
+                // Retry once in case the client truncated and is mid-write.
+                sleep_interruptible(Duration::from_millis(1));
+                self.read_selection_once()?.ok().flatten()
+            }
+        }
     }
 
     fn publish(
@@ -265,7 +372,11 @@ impl StatusFile {
         }
         let mut tmp = self.path.as_os_str().to_owned();
         tmp.push(format!(".tmp.{}", std::process::id()));
-        let mut file = std::fs::File::create_new(&tmp)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
         let result = (|| {
             let bytes = serde_json::to_vec(&weather.status(selection, theme))?;
             file.write_all(&bytes)?;
@@ -284,13 +395,15 @@ impl Drop for StatusFile {
     fn drop(&mut self) {
         if self.last.is_some() {
             let _ = std::fs::remove_file(&self.path);
-            let _ = std::fs::remove_file(&self.selection);
         }
+        let _ = std::fs::remove_file(&self.selection);
     }
 }
 
 fn local_season(unix_seconds: i64) -> Season {
-    let stamp = unix_seconds;
+    let Some(stamp) = libc::time_t::try_from(unix_seconds).ok() else {
+        return Season::Plain;
+    };
     let mut date = MaybeUninit::<libc::tm>::uninit();
     // SAFETY: stamp and date are valid input and output pointers; a non-null
     // result means libc initialized the local calendar date in our storage.
@@ -346,9 +459,15 @@ fn stream(
         Duration::from_secs(1)
     };
     loop {
+        if stopping() {
+            return Ok(());
+        }
         let wait = deadline.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
-            std::thread::sleep(wait);
+            sleep_interruptible(wait);
+            if stopping() {
+                return Ok(());
+            }
         }
         let now = Instant::now();
         deadline = now + PERIOD;

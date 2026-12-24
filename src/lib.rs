@@ -96,6 +96,7 @@ pub struct Fjord {
     skyline: [u8; WIDTH * HORIZON],
     pixels: [u8; WIDTH * HEIGHT],
     palette: [[u8; 8]; 32],
+    base_amber: [u8; 8],
     look: Option<Look>,
     hud: Option<Hud>,
     season: Season,
@@ -107,6 +108,7 @@ impl Default for Fjord {
             skyline: *SKYLINE,
             pixels: [0; WIDTH * HEIGHT],
             palette: DOUBLED_RGBA,
+            base_amber: DOUBLED_RGBA[season::AMBER as usize],
             look: None,
             hud: None,
             season: Season::Plain,
@@ -138,6 +140,7 @@ impl Fjord {
             &mut self.palette,
             self.hud.as_ref().map(|hud| hud.sky_gap),
         ));
+        self.base_amber = self.palette[season::AMBER as usize];
     }
 
     /// Colors for controls beside the picture, from the active artistic palette.
@@ -217,6 +220,8 @@ impl Fjord {
         }
         if self.season == Season::Christmas {
             season::decorate_fjord(&mut self.pixels, &mut self.palette, boat);
+        } else {
+            self.palette[season::AMBER as usize] = self.base_amber;
         }
         if let Some(look) = &self.look {
             look.air_effects(phase, &mut self.pixels);
@@ -364,6 +369,10 @@ mod tests {
                 assert_eq!(boat, boat_lights_at_rest);
             }
         }
+        let original_amber = DOUBLED_RGBA[season::AMBER as usize];
+        fjord.set_season(Season::Plain);
+        fjord.draw(0.0);
+        assert_eq!(fjord.palette[season::AMBER as usize], original_amber);
     }
 
     #[test]

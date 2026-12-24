@@ -73,8 +73,33 @@ impl Options {
             }
         }
         let [lat, lon] = coords;
-        let lat = coordinate(lat, "PIXEL_WEATHER_LAT", 63.4305, 90.0)?;
-        let lon = coordinate(lon, "PIXEL_WEATHER_LON", 10.3951, 180.0)?;
+        if lat.is_some() != lon.is_some() {
+            return Err(invalid("specify both --lat and --lon together"));
+        }
+        let (lat, lon) = match (lat, lon) {
+            (Some(lat), Some(lon)) => (
+                coordinate(lat, "--lat", 90.0)?,
+                coordinate(lon, "--lon", 180.0)?,
+            ),
+            (None, None) => {
+                let env_lat = optional_env("PIXEL_WEATHER_LAT")?;
+                let env_lon = optional_env("PIXEL_WEATHER_LON")?;
+                if env_lat.is_some() != env_lon.is_some() {
+                    return Err(invalid(
+                        "set both PIXEL_WEATHER_LAT and PIXEL_WEATHER_LON together",
+                    ));
+                }
+                match (env_lat, env_lon) {
+                    (Some(lat), Some(lon)) => (
+                        coordinate(lat, "PIXEL_WEATHER_LAT", 90.0)?,
+                        coordinate(lon, "PIXEL_WEATHER_LON", 180.0)?,
+                    ),
+                    (None, None) => (63.4305, 10.3951),
+                    _ => unreachable!(),
+                }
+            }
+            _ => unreachable!(),
+        };
         let mode = match mode {
             Some(mode) => mode, // In particular, --offline and --fixture ignore any inherited UA.
             None => match optional_env("PIXEL_WEATHER_MET_USER_AGENT")? {
@@ -111,20 +136,13 @@ fn optional_env(key: &str) -> io::Result<Option<String>> {
     }
 }
 
-fn coordinate(input: Option<String>, env_key: &str, default: f64, bound: f64) -> io::Result<f64> {
-    let input = match input {
-        Some(s) => s,
-        None => match optional_env(env_key)? {
-            Some(s) => s,
-            None => return Ok(default),
-        },
-    };
+fn coordinate(input: String, label: &str, bound: f64) -> io::Result<f64> {
     let v = input
         .trim()
         .parse::<f64>()
         .ok()
         .filter(|v| v.is_finite() && v.abs() <= bound)
-        .ok_or_else(|| invalid(format!("{env_key} must be between -{bound} and {bound}")))?;
+        .ok_or_else(|| invalid(format!("{label} must be between -{bound} and {bound}")))?;
     // Truncate at four decimals. Snap binary round-off at exact decimal boundaries.
     let scaled = v * 10_000.0;
     let integral = scaled.round();
@@ -136,14 +154,39 @@ fn coordinate(input: Option<String>, env_key: &str, default: f64, bound: f64) ->
     Ok(f64::from(n) / 10_000.0)
 }
 
+fn is_contact_token(part: &str) -> bool {
+    let token = part
+        .trim_matches(|c| matches!(c, '(' | ')' | '<' | '>' | ',' | ';'))
+        .trim_start_matches('+');
+    if let Some(rest) = token.strip_prefix("https://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return !host.is_empty()
+            && host.contains('.')
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+            && host.chars().all(|c| !c.is_whitespace());
+    }
+    let email = token.strip_prefix("mailto:").unwrap_or(token);
+    if let Some((local, domain)) = email.split_once('@') {
+        return !local.is_empty()
+            && !domain.is_empty()
+            && !domain.contains('@')
+            && domain.contains('.')
+            && !domain.starts_with('.')
+            && !domain.ends_with('.');
+    }
+    false
+}
+
 fn met_mode(ua: String) -> io::Result<Mode> {
     let ua = ua.trim();
-    // Require identification plus a contact, not a generic HTTP client name.
+    // Require identification plus a contact URL or email, accepting standard RFC/MET forms
+    // such as "App/1.0 (https://example.org/app)" or "App/1.0 (+https://example.org/app)".
     let mut parts = ua.split_whitespace();
-    let has_contact = parts.next().is_some()
-        && parts.any(|part| {
-            part.starts_with("https://") && part.len() > "https://".len() || part.contains('@')
-        });
+    let has_app = parts
+        .next()
+        .is_some_and(|first| first.chars().any(|c| c.is_ascii_alphanumeric()));
+    let has_contact = has_app && parts.any(is_contact_token);
     if !has_contact || ureq::http::HeaderValue::from_str(ua).is_err() {
         return Err(invalid(
             "MET User-Agent must include an application name and contact URL or email",
@@ -173,10 +216,35 @@ mod tests {
         assert_eq!(options.location, (63.4305, -10.3951));
         assert!(options.status && matches!(options.mode, Mode::Fixture));
         assert_eq!(options.hud_locale, HudLocale::English);
-        assert!(parse(&["--lat", "90.01"]).is_err());
-        assert!(parse(&["--lon", "NaN"]).is_err());
+        assert!(parse(&["--lat", "90.01", "--lon", "10.0"]).is_err());
+        assert!(parse(&["--lat", "63.43", "--lon", "NaN"]).is_err());
+        assert!(parse(&["--lat", "63.43"]).is_err());
+        assert!(parse(&["--lon", "10.39"]).is_err());
         assert!(parse(&["--offline", "--fixture"]).is_err());
         assert!(parse(&["--met-user-agent", "curl"]).is_err());
+        assert!(parse(&["--met-user-agent", "PixelWeather @"]).is_err());
+        assert!(parse(&["--met-user-agent", "PixelWeather https://"]).is_err());
+        assert!(
+            parse(&[
+                "--met-user-agent",
+                "PixelWeather/0.1.0 (https://github.com/ovestokke/pixel-weather)"
+            ])
+            .is_ok()
+        );
+        assert!(
+            parse(&[
+                "--met-user-agent",
+                "PixelWeather/0.1.0 (+https://github.com/ovestokke/pixel-weather)"
+            ])
+            .is_ok()
+        );
+        assert!(
+            parse(&[
+                "--met-user-agent",
+                "PixelWeather/0.1.0 (mailto:weather@example.com)"
+            ])
+            .is_ok()
+        );
         assert!(parse(&["--hud-locale", "fr"]).is_err());
         assert!(parse(&["--hud-locale", "en", "--hud-locale", "nb"]).is_err());
     }

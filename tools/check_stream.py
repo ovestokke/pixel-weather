@@ -12,7 +12,9 @@ from pathlib import Path
 import re
 import resource
 import select
+import signal
 import socket
+import stat
 import statistics
 import struct
 import subprocess
@@ -56,7 +58,7 @@ def producer(command, *options, env=None):
 
 
 @contextmanager
-def connect_buffer(client):
+def connect_buffer(client, strict_seals=True):
     client.sendall(HELLO)
     width = array.array('i').itemsize
     packet, anc, flags, _ = client.recvmsg(17, socket.CMSG_SPACE(width), socket.MSG_CMSG_CLOEXEC)
@@ -69,7 +71,11 @@ def connect_buffer(client):
         assert flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) == 0
         fd, = rights
         assert os.fstat(fd).st_size == SIZE
-        assert fcntl.fcntl(fd, fcntl.F_GET_SEALS) & fcntl.F_SEAL_SHRINK
+        seals = fcntl.fcntl(fd, fcntl.F_GET_SEALS)
+        assert seals & fcntl.F_SEAL_SHRINK
+        if strict_seals:
+            assert seals & fcntl.F_SEAL_GROW
+            assert seals & fcntl.F_SEAL_SEAL
         with mmap.mmap(fd, SIZE, access=mmap.ACCESS_READ) as pixels:
             yield pixels
     finally:
@@ -83,10 +89,13 @@ def request(client):
     assert packet == FRAME and not anc and not flags
 
 
-def smoke(command, *options):
+def smoke(command, *options, strict=True):
     from PIL import Image, ImageChops
 
-    with producer(command, *options) as (client, _), connect_buffer(client) as pixels:
+    with producer(command, *options) as (client, _), connect_buffer(client, strict_seals=strict) as pixels:
+        if strict:
+            peer = Path(client.getpeername())
+            assert stat.S_IMODE(peer.stat().st_mode) == 0o600, 'socket mode is not 0600'
         assert not select.select([client], [], [], .12)[0], 'unsolicited frame before REQUEST'
         request(client)
         first = bytes(pixels)
@@ -102,10 +111,44 @@ def smoke(command, *options):
     with producer(command, *options) as (client, _):
         client.sendall(HELLO + b'\x00')
         assert client.recv(1) == b'', 'accepted an oversized HELLO'
-    with producer(command, *options) as (client, _), connect_buffer(client):
+    with producer(command, *options) as (client, _), connect_buffer(client, strict_seals=strict):
         client.sendall(REQUEST + b'\x00')
         assert client.recv(1) == b'', 'accepted an oversized REQUEST'
     print('Private socket: handshake, sealed buffer, 2× RGBA8, pacing, invalid packets and cleanup OK.')
+
+
+def sigterm_smoke(command):
+    with tempfile.TemporaryDirectory(prefix='pixel-weather-sigterm-') as tmp:
+        path = Path(tmp) / 'stream.sock'
+        with subprocess.Popen([*command, path, 'fjord', '--status', '--offline']) as process:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                    client.settimeout(2)
+                    until = time.monotonic() + 3
+                    while True:
+                        try:
+                            client.connect(str(path))
+                            break
+                        except (FileNotFoundError, ConnectionRefusedError):
+                            if process.poll() is not None or time.monotonic() >= until:
+                                raise
+                            time.sleep(.005)
+                    with connect_buffer(client):
+                        request(client)
+                        status_path = Path(f'{path}.json')
+                        hour_path = Path(f'{path}.hour')
+                        hour_path.write_text('now', encoding='ascii')
+                        assert status_path.exists()
+                        assert stat.S_IMODE(status_path.stat().st_mode) == 0o600
+                        process.send_signal(signal.SIGTERM)
+                        assert process.wait(timeout=2) == 0, 'producer did not exit cleanly on SIGTERM'
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        assert not path.exists(), 'producer left socket behind after SIGTERM'
+        assert not Path(f'{path}.json').exists(), 'producer left status behind after SIGTERM'
+        assert not Path(f'{path}.hour').exists(), 'producer left hour selection behind after SIGTERM'
+    print('SIGTERM cleanup: socket, status, and hour selection removed cleanly.')
 
 
 def status_smoke(command):
@@ -171,9 +214,9 @@ def select_on_next_frame(client, path, expected):
     return status
 
 
-def benchmark(command, seconds):
+def benchmark(command, seconds, *options, strict=True):
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    with producer(command) as (client, pid), connect_buffer(client):
+    with producer(command, *options) as (client, pid), connect_buffer(client, strict_seals=strict):
         start = time.monotonic()
         samples = []
         while time.monotonic() - start < seconds:
@@ -204,10 +247,11 @@ if __name__ == '__main__':
     else:
         command = [args.binary.resolve()]
     if args.seconds is None:
-        smoke(command, *([] if args.prototype else ['--offline']))
+        smoke(command, *([] if args.prototype else ['--offline']), strict=not args.prototype)
         if not args.prototype:
+            sigterm_smoke(command)
             status_smoke(command)
     elif args.seconds > 0:
-        benchmark(command, args.seconds)
+        benchmark(command, args.seconds, *([] if args.prototype else ['--offline']), strict=not args.prototype)
     else:
         parser.error('--seconds must be positive')

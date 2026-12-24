@@ -31,13 +31,14 @@ impl Hud {
         locale: HudLocale,
     ) -> Self {
         let mut layer = [u8::MAX; WIDTH * HUD_ROWS];
-        let temp = weather.map(|(t, _, _)| (t.round().clamp(-999.0, 999.0) as i32).to_string());
+        let temp = weather.and_then(|(t, _, _)| {
+            t.is_finite()
+                .then(|| (t.round().clamp(-999.0, 999.0) as i32).to_string())
+        });
         let temp_glyphs: Vec<_> = temp.as_deref().unwrap_or("").chars().collect();
         let scale = 4;
-        let temp_left = WIDTH
-            - 10
-            - if weather.is_some() { 14 } else { 0 }
-            - text_width(temp_glyphs.len(), scale);
+        let temp_left =
+            WIDTH - 10 - if temp.is_some() { 14 } else { 0 } - text_width(temp_glyphs.len(), scale);
         let room = (temp_left - 18).min(112);
         let mut name: Vec<_> = place
             .trim()
@@ -59,11 +60,17 @@ impl Hud {
         paint(&mut layer, &name, 10, title_y, title_scale, false);
         let mut left_edge = 10 + text_width(name.len(), title_scale);
         if let Some((_, speed, direction)) = weather {
-            let wind: Vec<_> = wind_label(speed, direction, locale).chars().collect();
-            paint(&mut layer, &wind, 10, 29, 1, false);
-            left_edge = left_edge.max(10 + text_width(wind.len(), 1));
-            paint(&mut layer, &temp_glyphs, temp_left, 8, scale, true);
-            paint(&mut layer, &['°'], WIDTH - 20, 8, 2, false);
+            if speed.is_finite() {
+                let wind: Vec<_> = wind_label(speed.clamp(0.0, 999.9), direction, locale)
+                    .chars()
+                    .collect();
+                paint(&mut layer, &wind, 10, 29, 1, false);
+                left_edge = left_edge.max(10 + text_width(wind.len(), 1));
+            }
+            if temp.is_some() {
+                paint(&mut layer, &temp_glyphs, temp_left, 8, scale, true);
+                paint(&mut layer, &['°'], WIDTH - 20, 8, 2, false);
+            }
         }
         Self {
             ink: layer
@@ -103,7 +110,7 @@ fn wind_label(speed: f32, direction: Option<f32>, locale: HudLocale) -> String {
             ],
         ),
     };
-    if let Some(dir) = direction {
+    if let Some(dir) = direction.filter(|d| d.is_finite()) {
         label.push_str(from);
         label.push_str(names[(dir.rem_euclid(360.0) / 22.5).round() as usize % names.len()]);
     }
@@ -242,6 +249,12 @@ mod tests {
             "7.3 M/S FROM N"
         );
         assert_eq!(wind_label(7.3, None, HudLocale::English), "7.3 M/S");
+        assert_eq!(
+            wind_label(7.3, Some(f32::NAN), HudLocale::English),
+            "7.3 M/S"
+        );
+        let nan_temp = Hud::new("Trondheim", Some((f32::NAN, 4.0, Some(f32::NAN))));
+        assert!(nan_temp.ink.iter().all(|&(i, _)| i % WIDTH < 200));
         let hud = Hud::new(
             "Gløshaugen og Øvre Ås mot Trondheimsfjorden",
             Some((-23.0, 16.0, Some(245.0))),
