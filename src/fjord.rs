@@ -1,11 +1,11 @@
 //! Indexed 256×190 Fjord landscape scene.
 
 use crate::effects::{
-    PaletteAnchors, WaterSpec, WeatherLook, apply_sky_and_palette, draw_air_weather,
+    PaletteAnchors, WaterSpec, WeatherLook, apply_sky_and_palette, dot, draw_air_weather,
     draw_frozen_surface, draw_glints, draw_water_reflection, draw_water_weather, write_rgba,
     write_rgba_2x,
 };
-use crate::weather::{Conditions, Sky};
+use crate::weather::{Conditions, Precipitation, Sky};
 use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH, season};
 
 const HORIZON: usize = 118;
@@ -133,6 +133,61 @@ const WATER: WaterSpec = WaterSpec {
     moon_glint_bright: 21,
 };
 
+// 20×9 sea kayak + paddler sprites facing right (mirrored when paddling left).
+// Legend: 'H' head (14), 'J' bright jacket/PFD (5), 'K' hull (26), 'R' deck rim (6),
+//         'D' dark hull shadow/paddle shaft (13), 'P' paddle blade (6), 'w' water ripple (6).
+const KAYAK_A: [&str; 9] = [
+    "........HH..........",
+    ".......HJJ..P.......",
+    "........JJ.D........",
+    ".......DJJD.........",
+    "..RRRR.DKKRRRRR.....",
+    ".KKKKKKDKKKKKKKKK...",
+    "..DDDDDDDDDDDDDD....",
+    "....w.P........ww...",
+    ".....ww.............",
+];
+const KAYAK_B: [&str; 9] = [
+    "........HH..........",
+    ".......HJJ..........",
+    "....P...JJ..........",
+    ".....D.DJJD.........",
+    "..RRRRDDKKRRRRR.....",
+    ".KKKKKKKKKKKKKKKK...",
+    "..DDDDDDDDDDDDDD....",
+    "...........P...ww...",
+    "..........ww........",
+];
+
+fn draw_kayak(pixels: &mut [u8], phase: f64) {
+    let cx = 152 + (12.0 * phase.sin()).round_ties_even() as i32;
+    let cy = 157 + (1.5 * (2.0 * phase).sin()).round_ties_even() as i32;
+    let facing_right = phase.cos() >= 0.0;
+    let stroke = (((phase / std::f64::consts::TAU * 16.0) as usize) & 1) == 0;
+    let sprite = if stroke { &KAYAK_A } else { &KAYAK_B };
+    let w = sprite[0].len() as i32;
+    let x0 = cx - w / 2;
+    let y0 = cy - 6;
+    for (row, line) in sprite.iter().enumerate() {
+        for (col, ch) in line.bytes().enumerate() {
+            let ink = match ch {
+                b'H' => 14,
+                b'J' => 5,
+                b'K' => 26,
+                b'R' | b'P' | b'w' => 6,
+                b'D' => 13,
+                _ => continue,
+            };
+            let px = if facing_right {
+                x0 + col as i32
+            } else {
+                x0 + (w - 1 - col as i32)
+            };
+            dot(pixels, px, y0 + row as i32, ink);
+        }
+    }
+}
+
 /// Reusable frame storage; drawing and RGBA conversion do not allocate.
 pub struct Fjord {
     skyline: [u8; WIDTH * HORIZON],
@@ -140,6 +195,7 @@ pub struct Fjord {
     palette: [[u8; 8]; 32],
     base_amber: [u8; 8],
     look: Option<WeatherLook>,
+    sun_elevation: f64,
     hud: Option<Hud>,
     season: Season,
 }
@@ -152,6 +208,7 @@ impl Default for Fjord {
             palette: DOUBLED_RGBA,
             base_amber: DOUBLED_RGBA[season::AMBER as usize],
             look: None,
+            sun_elevation: 20.0,
             hud: None,
             season: Season::Plain,
         };
@@ -175,6 +232,7 @@ impl Fjord {
     /// Call `draw` to render with the new state. Without this call, the scene uses
     /// the original reference artwork and palette.
     pub fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
+        self.sun_elevation = sky.sun_elevation;
         self.look = Some(apply_sky_and_palette(
             &ANCHORS,
             CLEAR_SKYLINE,
@@ -229,6 +287,16 @@ impl Fjord {
             if src != 255 {
                 *dst = src;
             }
+        }
+        // Calm-weather kayaker paddling alongside the sailboat (live weather mode only).
+        if let Some(look) = &self.look
+            && !look.conditions.frozen
+            && self.sun_elevation > -4.0
+            && look.conditions.precipitation == Precipitation::None
+            && !look.conditions.thunder
+            && look.conditions.wind < 12.0
+        {
+            draw_kayak(&mut self.pixels, phase);
         }
         if self.season == Season::Christmas {
             season::decorate_fjord(&mut self.pixels, &mut self.palette, boat);

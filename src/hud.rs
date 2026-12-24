@@ -13,6 +13,13 @@ pub enum HudLocale {
     English,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TempUnit {
+    #[default]
+    Celsius,
+    Kelvin,
+}
+
 pub struct Hud {
     ink: Vec<(usize, u8)>,
     pub(crate) sky_gap: (i32, i32),
@@ -21,7 +28,7 @@ pub struct Hud {
 impl Hud {
     /// Temperature in Celsius, wind speed in m/s and direction the wind comes from.
     pub fn new(place: &str, weather: Option<(f32, f32, Option<f32>)>) -> Self {
-        Self::localized(place, weather, HudLocale::default())
+        Self::with_options(place, weather, HudLocale::default(), TempUnit::default())
     }
 
     /// Choose the language for wind direction and numeric punctuation.
@@ -30,10 +37,22 @@ impl Hud {
         weather: Option<(f32, f32, Option<f32>)>,
         locale: HudLocale,
     ) -> Self {
+        Self::with_options(place, weather, locale, TempUnit::default())
+    }
+
+    /// Choose language and temperature unit (Celsius or Kelvin).
+    pub fn with_options(
+        place: &str,
+        weather: Option<(f32, f32, Option<f32>)>,
+        locale: HudLocale,
+        unit: TempUnit,
+    ) -> Self {
         let mut layer = [u8::MAX; WIDTH * HUD_ROWS];
         let temp = weather.and_then(|(t, _, _)| {
-            t.is_finite()
-                .then(|| (t.round().clamp(-999.0, 999.0) as i32).to_string())
+            t.is_finite().then(|| match unit {
+                TempUnit::Celsius => (t.round().clamp(-999.0, 999.0) as i32).to_string(),
+                TempUnit::Kelvin => ((t + 273.15).round().clamp(0.0, 999.0) as i32).to_string(),
+            })
         });
         let temp_glyphs: Vec<_> = temp.as_deref().unwrap_or("").chars().collect();
         let scale = 4;
@@ -69,7 +88,10 @@ impl Hud {
             }
             if temp.is_some() {
                 paint(&mut layer, &temp_glyphs, temp_left, 8, scale, true);
-                paint(&mut layer, &['°'], WIDTH - 20, 8, 2, false);
+                match unit {
+                    TempUnit::Celsius => paint(&mut layer, &['°'], WIDTH - 20, 8, 2, false),
+                    TempUnit::Kelvin => paint(&mut layer, &['K'], WIDTH - 20, 22, 2, false),
+                }
             }
         }
         Self {
@@ -255,6 +277,18 @@ mod tests {
         );
         let nan_temp = Hud::new("Trondheim", Some((f32::NAN, 4.0, Some(f32::NAN))));
         assert!(nan_temp.ink.iter().all(|&(i, _)| i % WIDTH < 200));
+        let kelvin = Hud::with_options(
+            "Trondheim",
+            Some((0.0, 4.0, Some(180.0))),
+            HudLocale::Norwegian,
+            TempUnit::Kelvin,
+        );
+        assert!(
+            kelvin
+                .ink
+                .iter()
+                .any(|&(i, v)| v == TEXT && i % WIDTH >= WIDTH - 20 && i / WIDTH >= 22)
+        );
         let hud = Hud::new(
             "Gløshaugen og Øvre Ås mot Trondheimsfjorden",
             Some((-23.0, 16.0, Some(245.0))),

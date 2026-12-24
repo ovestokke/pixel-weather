@@ -1,10 +1,10 @@
 //! Indexed 256×190 Bryggene (Trondheim wharves along Nidelva) landscape scene.
 
 use crate::effects::{
-    LIGHT, PaletteAnchors, WeatherLook, apply_sky_and_palette, dot, draw_air_weather,
-    draw_water_weather, noise, write_rgba, write_rgba_2x,
+    CLOUD_EDGE, HAZE, LIGHT, PaletteAnchors, WeatherLook, apply_sky_and_palette, dot,
+    draw_air_weather, draw_water_weather, noise, write_rgba, write_rgba_2x,
 };
-use crate::weather::{Conditions, Sky};
+use crate::weather::{Conditions, Precipitation, Sky};
 use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH};
 
 const HORIZON: usize = 126;
@@ -517,12 +517,94 @@ fn draw_frozen_river_details_and_skaters(pixels: &mut [u8], phase: f64) {
     );
 }
 
+fn draw_bridge_walkers(pixels: &mut [u8], phase: f64, daytime: bool) {
+    // Small pedestrian silhouettes strolling across Gamle Bybro (deck y=119, railing y=117, x=75..150).
+    let span = 76.0;
+    let t = phase / std::f64::consts::TAU;
+    let stride = (((t * 24.0) as usize) & 1) == 0;
+    let walkers: [(f64, i32, u8); 3] = [
+        (0.15, 1, 18),  // crimson coat walking right
+        (0.62, -1, 20), // ochre coat walking left
+        (0.42, 1, 22),  // blue coat walking right
+    ];
+    let count = if daytime { 3 } else { 1 };
+    for &(offset, dir, coat) in &walkers[..count] {
+        let u = (t + offset).rem_euclid(1.0);
+        let x = if dir > 0 {
+            75 + (u * span).round() as i32
+        } else {
+            151 - (u * span).round() as i32
+        };
+        if !(75..=150).contains(&x) {
+            continue;
+        }
+        // Feet stand on the bridge deck (y=118); silhouette rises 6 px above the railing.
+        dot(pixels, x, 113, 14); // head
+        dot(pixels, x, 114, coat);
+        dot(pixels, x + dir, 114, coat);
+        dot(pixels, x, 115, coat);
+        dot(pixels, x, 116, 15);
+        if stride {
+            dot(pixels, x - 1, 117, 15);
+            dot(pixels, x + 1, 117, 15);
+        } else {
+            dot(pixels, x, 117, 15);
+        }
+    }
+}
+
+fn draw_chimney_smoke(pixels: &mut [u8], phase: f64, wind: f32) {
+    // Gentle woodstove smoke rising from the right warehouse chimney at (203, 51).
+    let t = phase / std::f64::consts::TAU;
+    let drift = 1.0 + (wind / 6.0).min(2.5);
+    for i in 0..6 {
+        let age = (t + i as f64 / 6.0).rem_euclid(1.0);
+        let rise = (age * 26.0).round() as i32;
+        let sway = ((age * 2.0 * std::f64::consts::TAU).sin() * 1.4 + age * 6.0 * f64::from(drift))
+            .round() as i32;
+        let x = 203 + sway;
+        let y = 50 - rise;
+        let ink = if age < 0.45 { HAZE } else { CLOUD_EDGE };
+        dot(pixels, x, y, ink);
+        dot(pixels, x + 1, y, ink);
+        if age > 0.25 {
+            dot(pixels, x + 1, y - 1, ink);
+        }
+        if age > 0.55 {
+            dot(pixels, x + 2, y - 1, ink);
+        }
+    }
+}
+
+fn draw_sky_birds(pixels: &mut [u8], phase: f64) {
+    // Two gentle birds gliding over the river valley with subtle whole-pixel wingbeats.
+    let step = (phase / std::f64::consts::TAU * 16.0) as usize % 16;
+    let birds: [(i32, i32, f64, usize); 2] = [(134, 60, 0.0, 0), (146, 54, 1.3, 4)];
+    for &(bx, by, off, flap_off) in &birds {
+        let x = bx + (6.0 * (phase + off).sin()).round_ties_even() as i32;
+        let y = by + (2.0 * (phase + off).cos()).round_ties_even() as i32;
+        let up = ((step + flap_off) & 3) < 2;
+        if up {
+            // Classic V-wings raised.
+            for &(dx, dy) in &[(-2, -1), (-1, 0), (0, 1), (1, 0), (2, -1)] {
+                dot(pixels, x + dx, y + dy, 12);
+            }
+        } else {
+            // Gliding wings level/slightly arched down.
+            for &(dx, dy) in &[(-2, 1), (-1, 0), (0, 0), (1, 0), (2, 1)] {
+                dot(pixels, x + dx, y + dy, 12);
+            }
+        }
+    }
+}
+
 /// Reusable Bryggene frame storage; drawing and RGBA conversion do not allocate.
 pub struct Bryggene {
     backdrop: [u8; WIDTH * BACKDROP_HEIGHT],
     pixels: [u8; WIDTH * HEIGHT],
     palette: [[u8; 8]; 32],
     look: Option<WeatherLook>,
+    sun_elevation: f64,
     hud: Option<Hud>,
     season: Season,
 }
@@ -534,6 +616,7 @@ impl Default for Bryggene {
             pixels: [0; WIDTH * HEIGHT],
             palette: DOUBLED_REF_RGBA,
             look: None,
+            sun_elevation: 4.0,
             hud: None,
             season: Season::Plain,
         };
@@ -552,6 +635,7 @@ impl Bryggene {
     }
 
     pub fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
+        self.sun_elevation = sky.sun_elevation;
         self.backdrop.copy_from_slice(BACKDROP_WEATHER);
         let look = apply_sky_and_palette(
             &ANCHORS,
@@ -773,14 +857,29 @@ impl Bryggene {
             }
         }
 
-        // 8. Optional Christmas lights along Gamle Bybro and grand Trondheim Christmas tree on the quay.
+        // 8. Living city details (birds, bridge walkers, chilly chimney smoke) and Christmas decorations.
+        if let Some(look) = &self.look {
+            let c = look.conditions;
+            if self.sun_elevation > -4.0
+                && c.precipitation == Precipitation::None
+                && !c.fog
+                && !c.thunder
+            {
+                draw_sky_birds(&mut self.pixels, phase);
+            }
+            if !c.thunder && c.wind < 18.0 {
+                draw_bridge_walkers(&mut self.pixels, phase, self.sun_elevation > -6.0);
+            }
+            if (c.chilly || c.frozen || c.precipitation == Precipitation::Snow) && c.wind < 22.0 {
+                draw_chimney_smoke(&mut self.pixels, phase, c.wind);
+            }
+        }
         if self.season == Season::Christmas {
             for (i, &(x, y)) in BRIDGE_LIGHTS.iter().enumerate() {
                 self.pixels[y * WIDTH + x] = if (i & 1) == 0 { 8 } else { 7 };
             }
             let snowy = self.look.as_ref().is_some_and(|l| {
-                l.conditions.frozen
-                    || l.conditions.precipitation == crate::weather::Precipitation::Snow
+                l.conditions.frozen || l.conditions.precipitation == Precipitation::Snow
             });
             draw_christmas_tree(&mut self.pixels, phase, snowy);
         }

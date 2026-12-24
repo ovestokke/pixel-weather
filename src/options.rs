@@ -2,7 +2,7 @@ use std::env;
 use std::ffi::OsString;
 use std::io;
 
-use pixel_weather::HudLocale;
+use pixel_weather::{HudLocale, TempUnit};
 
 pub(crate) enum Mode {
     Offline,
@@ -16,6 +16,7 @@ pub(crate) struct Options {
     pub(crate) status: bool,
     pub(crate) place_label: Option<String>,
     pub(crate) hud_locale: HudLocale,
+    pub(crate) temp_unit: TempUnit,
 }
 
 impl Options {
@@ -25,6 +26,7 @@ impl Options {
         let mut status = false;
         let mut place_label = None;
         let mut hud_locale = None;
+        let mut temp_unit = None;
         while let Some(flag) = args.next() {
             match flag.to_str() {
                 Some("--lat" | "--lon") => {
@@ -50,6 +52,22 @@ impl Options {
                     };
                     if hud_locale.replace(locale).is_some() {
                         return Err(invalid("duplicate --hud-locale"));
+                    }
+                }
+                Some("--temp-unit") => {
+                    let raw = value(&mut args, &flag)?;
+                    let unit = match raw.to_ascii_lowercase().as_str() {
+                        "c" | "celsius" => TempUnit::Celsius,
+                        "k" | "kelvin" => TempUnit::Kelvin,
+                        "f" | "fahrenheit" => {
+                            return Err(invalid(
+                                "Fahrenheit is forbidden; use c (Celsius) or k (Kelvin)",
+                            ));
+                        }
+                        _ => return Err(invalid("--temp-unit must be c (Celsius) or k (Kelvin)")),
+                    };
+                    if temp_unit.replace(unit).is_some() {
+                        return Err(invalid("duplicate --temp-unit"));
                     }
                 }
                 Some("--offline" | "--fixture" | "--met-user-agent") => {
@@ -113,6 +131,7 @@ impl Options {
             status,
             place_label,
             hud_locale: hud_locale.unwrap_or_default(),
+            temp_unit: temp_unit.unwrap_or_default(),
         })
     }
 }
@@ -247,5 +266,17 @@ mod tests {
         );
         assert!(parse(&["--hud-locale", "fr"]).is_err());
         assert!(parse(&["--hud-locale", "en", "--hud-locale", "nb"]).is_err());
+        assert_eq!(
+            parse(&["--temp-unit", "k"]).unwrap().temp_unit,
+            TempUnit::Kelvin
+        );
+        assert_eq!(
+            parse(&["--temp-unit", "C"]).unwrap().temp_unit,
+            TempUnit::Celsius
+        );
+        let err = parse(&["--temp-unit", "f"]).err().unwrap().to_string();
+        assert!(err.contains("Fahrenheit is forbidden"));
+        assert!(parse(&["--temp-unit", "fahrenheit"]).is_err());
+        assert!(parse(&["--temp-unit", "c", "--temp-unit", "k"]).is_err());
     }
 }

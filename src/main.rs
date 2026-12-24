@@ -9,7 +9,7 @@ mod options;
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
 
-    const USAGE: &str = "Usage: pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] [--place-label LABEL] [--hud-locale en|nb] [--offline | --fixture | --met-user-agent UA]";
+    const USAGE: &str = "Usage: pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] [--place-label LABEL] [--hud-locale en|nb] [--temp-unit c|k] [--offline | --fixture | --met-user-agent UA]";
     let mut args = std::env::args_os().skip(1);
     let (path, motif) = (args.next(), args.next());
     if motif.is_none()

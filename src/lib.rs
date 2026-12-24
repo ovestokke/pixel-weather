@@ -11,7 +11,7 @@ pub mod weather;
 
 pub use bryggene::Bryggene;
 pub use fjord::Fjord;
-pub use hud::{Hud, HudLocale};
+pub use hud::{Hud, HudLocale, TempUnit};
 pub use panel_theme::{PanelTheme, Rgb};
 pub use season::Season;
 pub use tjern::Tjern;

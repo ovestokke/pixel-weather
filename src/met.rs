@@ -506,6 +506,7 @@ impl Hour {
             fog: name.split('_').next() == Some("fog"),
             thunder,
             frozen: self.temperature <= -4.0,
+            chilly: self.temperature <= 6.0,
         }
     }
 }

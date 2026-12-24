@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use pixel_weather::weather::{Conditions, Precipitation, Sky};
-use pixel_weather::{HEIGHT, MotifKind, Scene, Season, WIDTH};
+use pixel_weather::{HEIGHT, Hud, HudLocale, MotifKind, Scene, Season, TempUnit, WIDTH};
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -23,6 +23,20 @@ fn main() -> io::Result<()> {
     match mode.as_str() {
         "reference" => use_reference = true,
         "clear" => c.cloud = 0.13,
+        "chilly" => {
+            c.cloud = 0.25;
+            c.chilly = true;
+        }
+        "kelvin" => {
+            c.cloud = 0.18;
+            c.chilly = true;
+            scene.set_hud(Hud::with_options(
+                "Trondheim",
+                Some((4.0, 3.2, Some(245.0))),
+                HudLocale::Norwegian,
+                TempUnit::Kelvin,
+            ));
+        }
         "sunrise" => {
             sky.sun_elevation = 3.0;
             sky.sun_hour_angle = -49.0;

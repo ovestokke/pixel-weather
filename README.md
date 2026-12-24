@@ -28,8 +28,9 @@ noctalia msg plugins update ovestokke
 
 ## Features
 
-- **Three motifs:** `fjord` (coastal fjord with sailboat), `bryggene` (Trondheim wharves along Nidelva), and `tjern` (forest tarn).
+- **Three motifs:** `fjord` (coastal fjord with sailboat and calm-weather kayaker), `bryggene` (Trondheim wharves along Nidelva with bridge walkers, gliding birds, and chilly-weather chimney smoke), and `tjern` (forest tarn with daytime ducks and evening fireflies).
 - **Live weather and lighting:** real sun/moon elevation and twilight for your coordinates, plus clouds, rain, snow, fog, thunder, and wind-driven waves from MET Norway Locationforecast 2.0 (`compact`).
+- **Temperature units:** supports **Celsius** (`--temp-unit c`, default) and **Kelvin** (`--temp-unit k`, e.g. `277K`). Fahrenheit is intentionally forbidden.
 - **Winter & holiday states:** below −4 °C the water freezes (quiet ice on the fjord, ice skaters on Nidelva, roe deer on the tarn); from 20 December to 4 January seasonal holiday lights appear.
 - **Interactive hour preview:** clicking any hour bar in Noctalia switches the scene to that forecast hour immediately without restarting the process or making new network requests.
 - **Low overhead:** runs only while the panel is open (~0.2–0.3% of one CPU core, ~4–5 MiB RSS at 12 fps), disconnects and cleans up on panel close or `SIGTERM`/`SIGINT`.
@@ -49,12 +50,13 @@ Signed `v*` tags trigger [`.github/workflows/release.yml`](.github/workflows/rel
 
 ```sh
 pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] \
-  [--place-label LABEL] [--hud-locale en|nb] \
+  [--place-label LABEL] [--hud-locale en|nb] [--temp-unit c|k] \
   [--offline | --fixture | --met-user-agent UA]
 ```
 
 - `MOTIF`: `fjord`, `bryggene`, or `tjern`.
 - `--lat` and `--lon` must be provided together as a pair.
+- `--temp-unit`: `c` (Celsius, default) or `k` (Kelvin). Passing `f`/`fahrenheit` is rejected.
 - **Pixel stream v1:** serves a private `0600` `AF_UNIX` `SOCK_SEQPACKET` socket with a sealed (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`) RGBA8 shared memory buffer at 512×380, one frame per client request.
 - **Status & hour selection (`--status`):** writes `SOCKET_PATH.json` with current weather, 25 hourly points, 7-day samples, and the active panel theme palette; reads atomically written `SOCKET_PATH.hour` (`<unix-timestamp>` or `now`) to preview hours.
 - **MET cache:** preloads any cached forecast from `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`) before the first frame, respects `Expires`, `Cache-Control`, `Retry-After`, and `If-Modified-Since`, and never makes network requests in `--offline` or `--fixture` mode.
@@ -89,6 +91,8 @@ See [`docs/motifs.md`](docs/motifs.md) for the artwork brief, palette rules, and
 
 ## Attribution and license
 
-MIT licensed — see [`LICENSE`](LICENSE).
+MIT licensed — see [`LICENSE`](LICENSE). All code and pixel artwork in this repository are 100% original.
+
+The initial concept of a live pixel-art weather landscape following the sky and forecast was inspired by an X/Twitter post by [Aaditya Chowdhury](https://x.com/AadiChowdhury7).
 
 Weather data from the [Norwegian Meteorological Institute](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [MET API Terms of Service](https://api.met.no/doc/TermsOfService).

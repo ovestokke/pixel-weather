@@ -338,6 +338,54 @@ fn draw_roe_deer(pixels: &mut [u8], phase: f64) {
     }
 }
 
+// Calm-day swimming duck pair on the unfrozen forest tarn (facing right; mirrored when going left).
+const DUCK_DRAKE: [&str; 6] = [
+    ".....DD..",
+    "....DDDB.",
+    "....WR...",
+    ".BBBBBB..",
+    "..BBBB...",
+    "ww.......",
+];
+const DUCK_HEN: [&str; 5] = ["....BB.", "...BBb.", ".HBBBB.", "..BBB..", "w......"];
+
+fn draw_duck(pixels: &mut [u8], cx: i32, cy: i32, facing_right: bool, sprite: &[&str]) {
+    let w = sprite[0].len() as i32;
+    let h = sprite.len() as i32;
+    let x0 = cx - w / 2;
+    let y0 = cy - h + 1;
+    for (row, line) in sprite.iter().enumerate() {
+        for (col, ch) in line.bytes().enumerate() {
+            let ink = match ch {
+                b'D' => 17,
+                b'B' => 16,
+                b'H' | b'R' => 18,
+                b'W' | b'w' => 8,
+                b'b' => 10,
+                _ => continue,
+            };
+            let px = if facing_right {
+                x0 + col as i32
+            } else {
+                x0 + (w - 1 - col as i32)
+            };
+            dot(pixels, px, y0 + row as i32, ink);
+        }
+    }
+}
+
+fn draw_ducks(pixels: &mut [u8], phase: f64) {
+    let p1 = phase + 0.3;
+    let x1 = 128 + (16.0 * p1.sin()).round_ties_even() as i32;
+    let y1 = 144 + (1.5 * (2.0 * p1).sin()).round_ties_even() as i32;
+    draw_duck(pixels, x1, y1, p1.cos() >= 0.0, &DUCK_DRAKE);
+
+    let p2 = phase - 0.15;
+    let x2 = 128 + (16.0 * p2.sin()).round_ties_even() as i32;
+    let y2 = 140 + (1.5 * (2.0 * p2).sin()).round_ties_even() as i32;
+    draw_duck(pixels, x2, y2, p2.cos() >= 0.0, &DUCK_HEN);
+}
+
 /// Reusable Tjern frame storage; drawing and RGBA conversion do not allocate.
 pub struct Tjern {
     skyline: [u8; WIDTH * HORIZON],
@@ -441,6 +489,13 @@ impl Tjern {
 
         if frozen {
             draw_roe_deer(&mut self.pixels, phase);
+        } else if let Some(look) = &self.look
+            && self.sun_elevation > -2.0
+            && look.conditions.precipitation == Precipitation::None
+            && !look.conditions.thunder
+            && look.conditions.wind < 12.0
+        {
+            draw_ducks(&mut self.pixels, phase);
         }
 
         // Fireflies glow in reference mode and during calm, dry, unfrozen twilight/night.

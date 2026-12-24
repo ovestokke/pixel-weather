@@ -21,6 +21,8 @@ pub struct Conditions {
     pub thunder: bool,
     /// Sustained sub-zero cold where calm inland water can freeze over.
     pub frozen: bool,
+    /// Cool weather (<= 6 °C) where woodstoves and chimneys are lit.
+    pub chilly: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

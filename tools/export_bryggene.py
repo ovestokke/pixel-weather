@@ -48,9 +48,10 @@ def export():
     water_streaks = bytes(b if b in (27, 29, 30) else 255 for b in post_river)
     quay_only = bytes(b if b not in (27, 29, 30, 255) else 255 for b in post_river)
 
-    # Export a sunless backdrop for dynamic sky/weather mode (drop baked sun disc and sun cloud streaks).
+    # Export a sunless backdrop for dynamic sky/weather mode (drop baked sun, sun cloud, and static birds).
     orig_oval = landscapes.Scene.oval
     orig_streaks2 = landscapes.Scene.streaks
+    orig_line = landscapes.Scene.line
 
     def skip_sun_oval(scene, ink, *xy):
         if ink == 8:
@@ -62,10 +63,16 @@ def export():
             return
         orig_streaks2(scene, ink, *runs)
 
+    def skip_static_birds(scene, ink, *xy):
+        if ink == 12 and len(xy) >= 4 and xy[0] in (135, 146) and xy[1] in (56, 62):
+            return
+        orig_line(scene, ink, *xy)
+
     with (
         patch.object(landscapes.Scene, 'water', capture),
         patch.object(landscapes.Scene, 'oval', skip_sun_oval),
         patch.object(landscapes.Scene, 'streaks', skip_sun_cloud),
+        patch.object(landscapes.Scene, 'line', skip_static_birds),
     ):
         landscapes.bryggene(0.0)
         backdrop_no_sun = bytes(backdrop)

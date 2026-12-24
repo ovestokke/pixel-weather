@@ -445,6 +445,7 @@ fn stream(
     }
     let place_label = options.place_label.take();
     let hud_locale = options.hud_locale;
+    let temp_unit = options.temp_unit;
     let mut weather = Weather::start(options)?;
     let mut panel_theme = scene.panel_theme();
     let start = Instant::now();
@@ -483,7 +484,7 @@ fn stream(
             if let Some(label) = &place_label {
                 let reading = weather.reading(selected);
                 if last_reading != Some(reading) {
-                    scene.set_hud(Hud::localized(label, reading, hud_locale));
+                    scene.set_hud(Hud::with_options(label, reading, hud_locale, temp_unit));
                     last_reading = Some(reading);
                     hud_changed = true;
                 }
