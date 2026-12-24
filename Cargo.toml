@@ -1,0 +1,22 @@
+[package]
+name = "pixel-weather"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Native pixel-art weather renderer and Linux Noctalia pixel-stream adapter"
+repository = "https://github.com/ovestokke/pixel-weather"
+publish = false
+include = ["/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/AGENTS.md", "/docs/**", "/assets/**", "/src/**", "/examples/**"]
+
+# The renderer itself uses only std.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+httpdate = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
+
+[profile.release]
+strip = "symbols"

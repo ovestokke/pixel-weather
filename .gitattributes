@@ -1,0 +1,3 @@
+# Palette indices and packed RGB tables are binary, even without NUL bytes.
+assets/**/*.idx binary
+assets/**/*.rgb binary

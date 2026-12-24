@@ -1,0 +1,45 @@
+:root {
+  color-scheme: dark;
+  --deep: #101e2b;
+  --panel: #172c3a;
+  --line: #395364;
+  --paper: #efedda;
+  --mist: #acbfca;
+  --lamp: #efd0a0;
+  background: var(--deep);
+  color: var(--paper);
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+.wrap { width: min(76rem, calc(100% - 2rem)); margin-inline: auto; }
+a { color: inherit; text-underline-offset: .24em; }
+a:hover { color: var(--lamp); }
+:focus-visible { outline: 2px solid var(--lamp); outline-offset: 4px; }
+
+.top { border-block-end: 1px solid var(--line); }
+.masthead, nav { display: flex; align-items: center; flex-wrap: wrap; }
+.masthead { justify-content: space-between; gap: .25rem 1rem; padding-block: .4rem; }
+nav { gap: .25rem 1rem; color: var(--mist); }
+.masthead a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.wordmark { color: var(--lamp); text-decoration: none; font-weight: 690; }
+
+.intro { padding-block: clamp(2rem, 5vw, 4rem) 1.5rem; }
+h1, h2 { font-family: Georgia, serif; font-weight: 400; line-height: 1.04; text-wrap: balance; }
+h1 { margin: 0; font-size: clamp(2.6rem, 5.5vw, 5rem); }
+h2 { margin: 0; font-size: clamp(2rem, 4vw, 3.2rem); }
+p { max-inline-size: 58ch; }
+.intro p, .section-heading p { color: var(--mist); margin: .8rem 0 0; }
+
+.landscapes, .weather { display: grid; align-items: start; gap: 1rem; }
+.landscapes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.weather { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr)); }
+figure { margin: 0; min-width: 0; background: var(--panel); }
+video { display: block; width: 100%; height: auto; aspect-ratio: 256 / 190; background: var(--deep); image-rendering: pixelated; }
+figcaption { padding: .65rem .85rem .75rem; }
+figcaption h2, figcaption h3 { margin: 0; font: 640 1.03rem/1.4 system-ui, sans-serif; }
+figcaption p { margin: .2rem 0 0; color: var(--mist); font-size: .88rem; }
+figcaption a { color: var(--lamp); }
+.section-heading { margin-block: clamp(2.75rem, 7vw, 5.5rem) 1.2rem; padding-block-start: 1.35rem; border-block-start: 1px solid var(--line); }
+footer { margin-block: 3rem 0; padding-block: 1.2rem 2rem; border-block-start: 1px solid var(--line); color: var(--mist); font-size: .85rem; }

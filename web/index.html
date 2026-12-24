@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="nb">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101e2b">
+  <title>Pixel Weather · Scenegalleri</title>
+  <link rel="stylesheet" href="gallery.css">
+  <script src="gallery.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap masthead">
+      <a class="wordmark" href="./">Pixel Weather</a>
+      <nav aria-label="På denne siden">
+        <a href="#landskap">Landskap</a>
+        <a href="#fjordvaer">Vær i fjorden</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="landskap" aria-labelledby="page-title">
+      <header class="intro">
+        <h1 id="page-title">Landskap i bevegelse</h1>
+        <p>Tre norske landskap, tegnet i 256 × 190 piksler. Trykk på spill av for å se vannet og været bevege seg.</p>
+      </header>
+      <div class="landscapes">
+        {{scenes}}
+      </div>
+    </section>
+    <section id="fjordvaer" aria-labelledby="weather-title">
+      <header class="section-heading">
+        <h2 id="weather-title">Vær i fjorden</h2>
+        <p>Samme fjord i forskjellig lys og vær. Dette er faste demoer fra Rust-motoren, ikke dagens varsel.</p>
+      </header>
+      <div class="weather">
+        {{weather}}
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">Pixel Weather · Lokalt scenegalleri</footer>
+</body>
+</html>
