@@ -70,12 +70,23 @@ def runtime_notices(out):
     for path in sorted((rust / 'licenses').glob('*.txt')):
         section(out, f'Rust toolchain license: {path.name}', path)
     musl = Path(os.environ.get('MUSL_COPYRIGHT', '/usr/share/doc/musl/copyright'))
+    if not musl.is_file():
+        raise SystemExit(
+            f'Missing musl copyright file: {musl} (set MUSL_COPYRIGHT on non-Debian systems).'
+        )
     compiler = os.environ.get('COMPILER_COPYRIGHT')
     if not compiler:
-        version = subprocess.check_output(['gcc', '-dumpversion'], text=True).strip().split('.')[0]
+        cc = os.environ.get('MUSL_CC', 'gcc')
+        version = subprocess.check_output([cc, '-dumpversion'], text=True).strip().split('.')[0]
         compiler = f'/usr/share/doc/gcc-{version}-base/copyright'
+    compiler_path = Path(compiler)
+    if not compiler_path.is_file():
+        raise SystemExit(
+            f'Missing compiler copyright file: {compiler_path} '
+            '(set COMPILER_COPYRIGHT on non-Debian systems).'
+        )
     section(out, 'musl libc copyright', musl)
-    section(out, 'C compiler and runtime copyright', Path(compiler))
+    section(out, 'C compiler and runtime copyright', compiler_path)
 
 
 if __name__ == '__main__':

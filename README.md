@@ -8,17 +8,24 @@ Pixel-art weather engine with a platform-independent Rust renderer and a Linux a
 
 ## Noctalia engine dependency
 
-The separate [Noctalia plugin](https://github.com/ovestokke/noctalia-plugins/blob/pixel-weather-v0.1.0/pixel-weather/README.md) looks for `pixel-weather` on Noctalia's `PATH`. It does not bundle or download the executable. On Linux, use Rust 1.88 or later and a C toolchain to install the version required by the plugin:
+The companion plugin lives in [`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins). Noctalia v5.8.0 discovers Git plugin sources by cloning the repository's default branch (`HEAD`) and reading a root `catalog.toml` pointing to `<plugin>/plugin.toml`. Noctalia's `plugin.toml` `dependencies` list is informational only; Noctalia does not install external binaries itself.
+
+To make the compiled Linux engine available without manual or local uploads (and using only `ovestokke/pixel-weather` and `ovestokke/noctalia-plugins`), GitHub Actions builds static Linux `x86_64` and `aarch64` executables on native Ubuntu runners and publishes them automatically as GitHub Release assets on signed `v*` tags:
+
+- `pixel-weather-linux-x86_64`
+- `pixel-weather-linux-aarch64`
+- `SHA256SUMS`, `VERSION`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`
+- `pixel-weather-linux-release.tar.gz`
+
+The Noctalia plugin can download and SHA-256-verify the matching release executable into its persistent `noctalia.pluginDataDir()` (or use an existing `pixel-weather` binary on Noctalia's `PATH`).
+
+For local engine development or building from source on Linux (Rust 1.88 or later and a C toolchain), run:
 
 ```sh
-cargo install --locked --git https://github.com/ovestokke/pixel-weather \
-  --tag v0.1.0 --root "$HOME/.local" pixel-weather
-"$HOME/.local/bin/pixel-weather" --version
+cargo install --locked --path . --root "$PWD/target/noctalia-prefix"
 ```
 
-Ensure `$HOME/.local/bin` is on the `PATH` Noctalia inherits when it starts. Then follow the plugin's instructions to add its source and enable it. If an older prototype with the same ID is already installed, resolve that conflict before enabling the new plugin. To remove this Cargo installation, run `cargo uninstall --root "$HOME/.local" pixel-weather`.
-
-For development, run `cargo install --locked --path . --root "$PWD/target/noctalia-prefix"` in this checkout instead. This keeps the test binary separate from the user's installation. Linux x86_64 was tested with Noctalia 5.8.0. ARM64 has not been verified.
+This keeps a local test binary separate from any installed Noctalia plugin. Linux x86_64 was tested with Noctalia 5.8.0; native `aarch64` binaries are built and stream-tested on GitHub-hosted `ubuntu-24.04-arm` runners.
 
 To review or share the engine source without the demos, run `cargo package --locked`. The `.crate` file contains the renderer, adapter, lockfile and the artwork needed to build the binary. This is an engine source archive, not a Noctalia catalog or a Cargo registry release. Use the full checkout for the Python reference tests and gallery tools.
 
@@ -90,7 +97,7 @@ Each hourly forecast point has `forecast_at_unix`, `temperature_c`, `wind_mps`, 
 
 Times are UTC Unix seconds. To preview a point from `hourly`, write its `forecast_at_unix` as text to `SOCKET_PATH.hour`. Write `now` or remove the file to return to current conditions. Unknown timestamps fall back to current conditions. The engine acknowledges the active timestamp in `selected_at_unix` (null for current conditions). The request is read on the next requested frame. It does not update `weather`, restart the stream or trigger a MET request. Noctalia polls briefly for the acknowledgement after a click, then returns to second ticks.
 
-The adapter starts MET Locationforecast 2.0 requests in the background after the first frame request. It uses the forecast period covering the current time, with a fallback from one-hour to six- or twelve-hour periods. The cache is stored under `$XDG_CACHE_HOME/pixel-weather` (default: `~/.cache/pixel-weather`). Requests respect `Expires`, reuse `Last-Modified` in `If-Modified-Since`, and back off on failures. The renderer uses recent cached data during outages; if live requests are disabled or no usable forecast is available, only the astronomical lighting applies. Forecast parsing and cache behaviour are tested against a local HTTP server. A live Trondheim request on Iris returned a forecast, and reopening reused the fresh cache without another request.
+The adapter starts MET Locationforecast 2.0 (`compact`) requests in the background after the first frame request, while loading any existing local cache before the first frame so reopening does not flash clear sky. It uses the forecast period covering the current time, with a fallback from one-hour to six- or twelve-hour periods. The cache is stored under `$XDG_CACHE_HOME/pixel-weather` (default: `~/.cache/pixel-weather`). Requests respect `Expires`, `Cache-Control`, and `Retry-After`, reuse `Last-Modified` in `If-Modified-Since`, cap cache timestamps against clock skew, and back off on failures. The renderer uses recent cached data during outages; if live requests are disabled or no usable forecast is available, only the astronomical lighting applies. Forecast parsing and cache behaviour are tested against a local HTTP server. A live Trondheim request on Iris returned a forecast, and reopening reused the fresh cache without another request.
 
 Weather data from the [Norwegian Meteorological Institute](https://www.met.no/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pixel Weather converts the forecast into its own visual states. On Iris, a 12-second private run with a cached thunderstorm fixture used 0.25% of one logical CPU and 4.87 MiB RSS at about 12 fps. This did not measure a network refresh.
 
@@ -107,9 +114,9 @@ Measure the current adapter with `python3 tools/check_stream.py --seconds 20`. A
 
 ## Static Linux release artifacts
 
-[`tools/build_linux_release.sh`](tools/build_linux_release.sh) builds one statically linked musl executable for Linux `x86_64` or `aarch64` with a C compiler for that target. [`tools/release_notices.py`](tools/release_notices.py) collects the locked Cargo dependency notices and runtime notices. The workflow [Static Linux artifacts](.github/workflows/release.yml) builds both architectures on native Ubuntu runners and uploads a workflow artifact containing the two executables, `LICENSE`, `VERSION`, `THIRD-PARTY-NOTICES.txt`, and `SHA256SUMS`. It does not publish a release or upload to a registry. Start it with **Run workflow** on GitHub, by pushing to `main`, or by pushing a `v*` tag matching the package version.
+[`tools/build_linux_release.sh`](tools/build_linux_release.sh) builds one statically linked musl executable for Linux `x86_64` or `aarch64` with a C compiler for that target. [`tools/release_notices.py`](tools/release_notices.py) collects the locked Cargo dependency notices and runtime notices (set `MUSL_COPYRIGHT` and `COMPILER_COPYRIGHT` on non-Debian distributions). The workflow [Static Linux release](.github/workflows/release.yml) runs `cargo test --release`, verifies all 80 reference fjord frames, builds both architectures on native Ubuntu runners (`ubuntu-24.04` and `ubuntu-24.04-arm`), runs full private-socket smoke, `SIGTERM`, status/fixture and pacing checks, and assembles a deterministic bundle with `LICENSE`, `VERSION`, `THIRD-PARTY-NOTICES.txt`, and `SHA256SUMS`. On pushes to `main` or manual **Run workflow**, it uploads workflow artifacts only; on a signed annotated `v*` tag matching `Cargo.toml`, its `release` job publishes the verified assets as a GitHub Release without overwriting any existing tag release.
 
-Test the file layout locally with `sh tools/build_linux_release.sh x86_64 target/release-musl-x86_64` where `musl-gcc` and Rust's musl standard library are installed. A cross build needs a target-specific C compiler and linker; the script compiles C with `MUSL_CC` and links with `TARGET_LINKER`. In the release environment, both executables are run before upload. On Iris, an isolated Rust 1.88 musl build was also tested locally on x86_64 with a private socket. An aarch64 executable was cross-linked and its ELF header checked, but it was not executed. The GitHub-hosted workflow itself has not yet been run on GitHub.
+Test the file layout locally with `sh tools/build_linux_release.sh x86_64 target/release-musl-x86_64` where `musl-gcc` and Rust's musl standard library are installed. A cross build needs a target-specific C compiler and linker; the script compiles C with `MUSL_CC` and links with `TARGET_LINKER`. Local binaries under `target/` are for verification only and are never uploaded manually.
 
 ## Milestone scope
 
@@ -120,4 +127,4 @@ Test the file layout locally with `sh tools/build_linux_release.sh x86_64 target
 
 ## Ownership
 
-This repository owns the engine, artwork, previews and tests. The companion plugin lives in `ovestokke/noctalia-plugins` and starts the separately installed `pixel-weather` executable from `PATH`. The copied Luau and Python files here are reference material only.
+This repository owns the engine, artwork, previews, tests, and GitHub Actions engine releases. The companion plugin lives in `ovestokke/noctalia-plugins`. The copied Luau and Python files under `prototype/` are reference material only.
