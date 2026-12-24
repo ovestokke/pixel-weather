@@ -10,7 +10,7 @@ It renders three 256×190 Norwegian scenes scaled 2× (512×380) with astronomic
 
 ## Install in Noctalia
 
-The Noctalia plugin lives in [`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins) and bundles prebuilt static Linux binaries (`x86_64` and `aarch64`) from GitHub Actions. You do not need Rust or Cargo to install it:
+The engine and artwork live in this repository so they can be built, tested, and released independently. The companion Noctalia catalog in [`ovestokke/noctalia-plugins`](https://github.com/ovestokke/noctalia-plugins) bundles the prebuilt static Linux binaries (`x86_64` and `aarch64`) from GitHub Actions, so you do not need Rust or Cargo to install it:
 
 ```sh
 noctalia msg plugins source add ovestokke git \
