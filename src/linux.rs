@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use pixel_weather::{
-    DISPLAY_BYTES, DISPLAY_HEIGHT, DISPLAY_WIDTH, Fjord, Hud, LOOP_SECONDS, PanelTheme, Season,
+    DISPLAY_BYTES, DISPLAY_HEIGHT, DISPLAY_WIDTH, Hud, LOOP_SECONDS, Motif, PanelTheme, Scene,
+    Season,
 };
 
 use crate::met::{Update, Weather, unix_now};
@@ -103,7 +104,7 @@ impl Drop for BoundPath<'_> {
     }
 }
 
-pub fn serve(path: &Path, options: Options) -> io::Result<()> {
+pub fn serve(path: &Path, motif: Motif, options: Options) -> io::Result<()> {
     install_signal_handlers();
     let name = path.as_os_str().as_bytes();
     // SAFETY: sockaddr_un is a plain C struct; zero fills its path with NULs.
@@ -150,7 +151,7 @@ pub fn serve(path: &Path, options: Options) -> io::Result<()> {
     }
     let status = options.status.then(|| StatusFile::new(path));
     let result = match accept_one(&server) {
-        Ok(Some(client)) => stream(client, options, status),
+        Ok(Some(client)) => stream(client, motif, options, status),
         Ok(None) => Ok(()),
         Err(err) => Err(err),
     };
@@ -418,6 +419,7 @@ fn local_season(unix_seconds: i64) -> Season {
 
 fn stream(
     mut client: UnixStream,
+    mut scene: Motif,
     mut options: Options,
     mut status: Option<StatusFile>,
 ) -> io::Result<()> {
@@ -444,8 +446,7 @@ fn stream(
     let place_label = options.place_label.take();
     let hud_locale = options.hud_locale;
     let mut weather = Weather::start(options)?;
-    let mut fjord = Fjord::default();
-    let mut panel_theme = fjord.panel_theme();
+    let mut panel_theme = scene.panel_theme();
     let start = Instant::now();
     let mut deadline = start;
     let mut next_weather_check = start;
@@ -477,20 +478,20 @@ fn stream(
         if requested != last_request || now >= next_weather_check {
             last_request = requested;
             let (sky, conditions, selected) = weather.current(requested);
-            fjord.set_season(local_season(selected.unwrap_or_else(unix_now)));
+            scene.set_season(local_season(selected.unwrap_or_else(unix_now)));
             let mut hud_changed = false;
             if let Some(label) = &place_label {
                 let reading = weather.reading(selected);
                 if last_reading != Some(reading) {
-                    fjord.set_hud(Hud::localized(label, reading, hud_locale));
+                    scene.set_hud(Hud::localized(label, reading, hud_locale));
                     last_reading = Some(reading);
                     hud_changed = true;
                 }
             }
             let look = Some((conditions, selected));
             if hud_changed || now >= next_sky_update || last_look != look {
-                fjord.set_weather(sky, conditions);
-                panel_theme = fjord.panel_theme();
+                scene.set_weather(sky, conditions);
+                panel_theme = scene.panel_theme();
                 next_sky_update = now + Duration::from_secs(60);
                 last_look = look;
             }
@@ -502,8 +503,8 @@ fn stream(
         let phase = std::f64::consts::TAU
             * (now.duration_since(start).as_secs_f64() % LOOP_SECONDS)
             / LOOP_SECONDS;
-        fjord.draw(phase);
-        fjord.write_rgba_2x(mapping.pixels());
+        scene.draw(phase);
+        scene.write_rgba_2x(mapping.pixels());
         send_packet(&client, &FRAME, None)?;
         if !recv_is(&mut client, &REQUEST)? {
             return Ok(());

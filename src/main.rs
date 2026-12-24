@@ -7,7 +7,7 @@ mod options;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
-    use std::{ffi::OsStr, process::ExitCode};
+    use std::process::ExitCode;
 
     const USAGE: &str = "Usage: pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] [--place-label LABEL] [--hud-locale en|nb] [--offline | --fixture | --met-user-agent UA]";
     let mut args = std::env::args_os().skip(1);
@@ -32,14 +32,14 @@ fn main() -> std::process::ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    if motif != OsStr::new("fjord") {
-        if matches!(motif.to_str(), Some("bryggene" | "tjern")) {
-            eprintln!("Motif {} has not been ported yet.", motif.to_string_lossy());
-        } else {
-            eprintln!("Unknown motif: {}", motif.to_string_lossy());
-        }
+    let Some(kind) = motif.to_str().and_then(pixel_weather::MotifKind::parse) else {
+        eprintln!("Unknown motif: {}", motif.to_string_lossy());
         return ExitCode::from(2);
-    }
+    };
+    let Some(scene) = kind.build() else {
+        eprintln!("Motif {} has not been ported yet.", kind.as_str());
+        return ExitCode::from(2);
+    };
     let options = match options::Options::parse(args) {
         Ok(options) => options,
         Err(err) => {
@@ -47,7 +47,7 @@ fn main() -> std::process::ExitCode {
             return ExitCode::from(2);
         }
     };
-    match linux::serve(std::path::Path::new(&path), options) {
+    match linux::serve(std::path::Path::new(&path), scene, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pixel-weather: {err}");
