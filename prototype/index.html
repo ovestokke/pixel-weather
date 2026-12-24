@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="nb">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Nordfjord · animert pikselvær</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="demo-shell">
+    <header class="demo-intro capture-hidden">
+      <p class="kicker">Noctalia v5 · visuell prototype 01</p>
+      <h1>Et døgn i fjorden.</h1>
+      <p>Dra i timegrafen. Landskapet beholder formen, mens lys, vann og vær skifter omkring det.</p>
+    </header>
+
+    <button id="open-card" class="open-card capture-hidden" type="button" hidden>Åpne værkortet</button>
+
+    <section id="weather-card" class="weather-card" aria-labelledby="card-title">
+      <h2 id="card-title" class="visually-hidden">Animert værkort for Nordfjord</h2>
+      <div id="canvas-wrap" class="canvas-wrap">
+        <canvas id="weather-canvas" width="256" height="256" tabindex="0" role="slider"
+          aria-label="Velg time i værkortet" aria-valuemin="0" aria-valuemax="23" aria-valuenow="9"
+          aria-describedby="weather-description graph-help"></canvas>
+      </div>
+      <p id="weather-description" class="visually-hidden"></p>
+      <p id="graph-help" class="visually-hidden">Dra horisontalt, eller bruk venstre og høyre piltast. Hjem og End velger første og siste time.</p>
+
+      <div class="controls capture-hidden">
+        <div class="scenario-list" aria-label="Hurtigvalg for værscenarier">
+          <button type="button" data-scenario="sun">Sol</button>
+          <button type="button" data-scenario="day-rain">Dagsregn</button>
+          <button type="button" data-scenario="dusk">Skumring</button>
+          <button type="button" data-scenario="night">Nattregn</button>
+        </div>
+        <div class="secondary-controls">
+          <label>Fixture
+            <select id="fixture-select">
+              <option value="nordfjord">Nordfjord · blandet døgn</option>
+              <option value="trondheim">Trondheim · lav vintersol</option>
+              <option value="midnight-sun">Tromsø · midnattssol</option>
+              <option value="polar-night">Svalbard · mørketid</option>
+            </select>
+          </label>
+          <button id="motion-toggle" type="button" aria-pressed="false">Pause animasjon</button>
+          <button id="close-card" type="button">Lukk kort</button>
+        </div>
+        <p class="usage">Dra i de 24 søylene · piltaster fungerer også · all data er merkede fixtures</p>
+      </div>
+
+      <details class="data-details capture-hidden">
+        <summary>Se timedata og solhøyde</summary>
+        <div class="table-scroll">
+          <table>
+            <caption id="fixture-caption"></caption>
+            <thead><tr><th scope="col">Lokal tid</th><th scope="col">Temp.</th><th scope="col">Nedbør</th><th scope="col">Skydekke</th><th scope="col">Solhøyde</th><th scope="col">Vind</th></tr></thead>
+            <tbody id="hour-rows"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
+    <footer class="demo-note capture-hidden">
+      <span>256 × 256 art-piksler</span>
+      <span>Ingen nettverkskall</span>
+      <span>MET-dataplan, ikke live data</span>
+    </footer>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
