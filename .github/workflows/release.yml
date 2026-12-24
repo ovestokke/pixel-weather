@@ -33,12 +33,14 @@ jobs:
         run: |
           rustup toolchain install 1.88.0 --profile minimal --target "${{ matrix.arch }}-unknown-linux-musl"
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends musl-tools python3-pil
+          sudo apt-get install --yes --no-install-recommends musl-tools python3-venv
+          python3 -m venv .ci-venv
+          .ci-venv/bin/pip install --no-cache-dir 'pillow>=12.1,<14'
       - name: Run unit tests and reference pixel check
         run: |
           cargo test --locked --release
           cargo build --locked --release --example dump_fjord
-          python3 tools/export_fjord.py --check target/release/examples/dump_fjord
+          .ci-venv/bin/python tools/export_fjord.py --check target/release/examples/dump_fjord
       - name: Build and verify the static executable
         run: |
           set -eu
@@ -47,8 +49,8 @@ jobs:
           binary="dist-${{ matrix.arch }}/pixel-weather-linux-${{ matrix.arch }}"
           test "$("$binary" --version)" = "pixel-weather $version"
           test "$(cat "dist-${{ matrix.arch }}/VERSION")" = "$version"
-          python3 tools/check_stream.py --binary "$binary"
-          python3 tools/check_stream.py --binary "$binary" --seconds 2
+          .ci-venv/bin/python tools/check_stream.py --binary "$binary"
+          .ci-venv/bin/python tools/check_stream.py --binary "$binary" --seconds 2
           cd "dist-${{ matrix.arch }}"
           sha256sum VERSION LICENSE THIRD-PARTY-NOTICES.txt "pixel-weather-linux-${{ matrix.arch }}" > SHA256SUMS
           sha256sum -c SHA256SUMS
