@@ -105,6 +105,12 @@ Before the weather work, one 20-second run of each fjord producer was measured w
 
 Measure the current adapter with `python3 tools/check_stream.py --seconds 20`. Add `--prototype` to measure the Python reference.
 
+## Static Linux release artifacts
+
+[`tools/build_linux_release.sh`](tools/build_linux_release.sh) builds one statically linked musl executable for Linux `x86_64` or `aarch64` with a C compiler for that target. [`tools/release_notices.py`](tools/release_notices.py) collects the locked Cargo dependency notices and runtime notices. The workflow [Static Linux artifacts](.github/workflows/release.yml) builds both architectures on native Ubuntu runners and uploads a workflow artifact containing the two executables, `LICENSE`, `VERSION`, `THIRD-PARTY-NOTICES.txt`, and `SHA256SUMS`. It does not publish a release or upload to a registry. Start it with **Run workflow** on GitHub, by pushing to `main`, or by pushing a `v*` tag matching the package version.
+
+Test the file layout locally with `sh tools/build_linux_release.sh x86_64 target/release-musl-x86_64` where `musl-gcc` and Rust's musl standard library are installed. A cross build needs a target-specific C compiler and linker; the script compiles C with `MUSL_CC` and links with `TARGET_LINKER`. In the release environment, both executables are run before upload. On Iris, an isolated Rust 1.88 musl build was also tested locally on x86_64 with a private socket. An aarch64 executable was cross-linked and its ELF header checked, but it was not executed. The GitHub-hosted workflow itself has not yet been run on GitHub.
+
 ## Milestone scope
 
 - Port the fjord at 256×190 with a small, platform-independent Rust renderer. Keep whole-pixel motion and the restrained palette. No graph, text or fixture badge. Compare fixed frames against Python before porting Bryggene and Tjern.

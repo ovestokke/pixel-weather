@@ -1,0 +1,87 @@
+name: Static Linux artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      RUSTUP_TOOLCHAIN: 1.88.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust and musl tools
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --target "${{ matrix.arch }}-unknown-linux-musl"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+      - name: Build and check the static executable
+        run: |
+          sh tools/build_linux_release.sh "${{ matrix.arch }}" "dist-${{ matrix.arch }}"
+          binary="dist-${{ matrix.arch }}/pixel-weather-linux-${{ matrix.arch }}"
+          test "$("$binary" --version)" = "pixel-weather 0.1.0"
+          python3 tools/check_stream.py --binary "$binary" --seconds 2
+          cd "dist-${{ matrix.arch }}"
+          sha256sum VERSION LICENSE THIRD-PARTY-NOTICES.txt "pixel-weather-linux-${{ matrix.arch }}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist-${{ matrix.arch }}/
+          if-no-files-found: error
+
+  bundle:
+    name: Bundle and checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          path: parts
+      - name: Assemble the flat artifact set
+        run: |
+          set -eu
+          parts=parts
+          test -f "$parts/linux-x86_64/pixel-weather-linux-x86_64"
+          test -f "$parts/linux-aarch64/pixel-weather-linux-aarch64"
+          for name in VERSION LICENSE THIRD-PARTY-NOTICES.txt; do
+            cmp "$parts/linux-x86_64/$name" "$parts/linux-aarch64/$name"
+          done
+          mkdir -p bundle
+          cp "$parts/linux-x86_64/VERSION" "$parts/linux-x86_64/LICENSE" bundle/
+          cp "$parts/linux-x86_64/THIRD-PARTY-NOTICES.txt" bundle/
+          cp "$parts/linux-x86_64/pixel-weather-linux-x86_64" bundle/
+          cp "$parts/linux-aarch64/pixel-weather-linux-aarch64" bundle/
+          chmod 755 bundle/pixel-weather-linux-x86_64 bundle/pixel-weather-linux-aarch64
+          cd bundle
+          test "$(cat VERSION)" = 0.1.0
+          sha256sum VERSION LICENSE THIRD-PARTY-NOTICES.txt \
+            pixel-weather-linux-x86_64 pixel-weather-linux-aarch64 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          tar -czf "$GITHUB_WORKSPACE/pixel-weather-linux-release.tar.gz" \
+            VERSION LICENSE THIRD-PARTY-NOTICES.txt SHA256SUMS \
+            pixel-weather-linux-x86_64 pixel-weather-linux-aarch64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pixel-weather-linux-release
+          path: pixel-weather-linux-release.tar.gz
+          if-no-files-found: error

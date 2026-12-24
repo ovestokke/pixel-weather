@@ -20,7 +20,6 @@ import sys
 import tempfile
 import time
 
-from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
 HELLO = struct.pack('<II', 1, 1)
@@ -85,6 +84,8 @@ def request(client):
 
 
 def smoke(command, *options):
+    from PIL import Image, ImageChops
+
     with producer(command, *options) as (client, _), connect_buffer(client) as pixels:
         assert not select.select([client], [], [], .12)[0], 'unsolicited frame before REQUEST'
         request(client)

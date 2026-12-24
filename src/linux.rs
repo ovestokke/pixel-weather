@@ -69,7 +69,7 @@ pub fn serve(path: &Path, options: Options) -> io::Result<()> {
     };
     let _bound = BoundPath(path); // Only unlink a path we successfully bound.
     let timeout = libc::timeval {
-        tv_sec: TIMEOUT.as_secs() as libc::time_t,
+        tv_sec: TIMEOUT.as_secs() as _,
         tv_usec: 0,
     };
     // SAFETY: server owns a live fd and timeout has the specified length.
@@ -181,11 +181,11 @@ fn send_packet(client: &UnixStream, bytes: &[u8], fd: Option<RawFd>) -> io::Resu
         // SAFETY: the CMSG sizes are calculated for one fd and the aligned
         // buffer remains live until sendmsg completes.
         unsafe {
-            msg.msg_controllen = libc::CMSG_SPACE(width) as usize;
-            assert!(msg.msg_controllen <= size_of::<[usize; 4]>());
+            msg.msg_controllen = libc::CMSG_SPACE(width) as _;
+            assert!(msg.msg_controllen as usize <= size_of::<[usize; 4]>());
             msg.msg_control = control.as_mut_ptr().cast();
             let hdr = libc::CMSG_FIRSTHDR(&msg);
-            (*hdr).cmsg_len = libc::CMSG_LEN(width) as usize;
+            (*hdr).cmsg_len = libc::CMSG_LEN(width) as _;
             (*hdr).cmsg_level = libc::SOL_SOCKET;
             (*hdr).cmsg_type = libc::SCM_RIGHTS;
             libc::CMSG_DATA(hdr).cast::<RawFd>().write_unaligned(fd);
@@ -290,7 +290,7 @@ impl Drop for StatusFile {
 }
 
 fn local_season(unix_seconds: i64) -> Season {
-    let stamp = unix_seconds as libc::time_t;
+    let stamp = unix_seconds;
     let mut date = MaybeUninit::<libc::tm>::uninit();
     // SAFETY: stamp and date are valid input and output pointers; a non-null
     // result means libc initialized the local calendar date in our storage.
