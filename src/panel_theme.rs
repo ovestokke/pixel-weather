@@ -42,13 +42,22 @@ fn brighten(mut ink: Rgb, background: Rgb, ratio: f64) -> Rgb {
 
 impl PanelTheme {
     pub(crate) fn from_palette(palette: &[[u8; 8]; 32]) -> Self {
+        Self::from_palette_indices(palette, 0, 4, 19)
+    }
+
+    pub(crate) fn from_palette_indices(
+        palette: &[[u8; 8]; 32],
+        sky_idx: usize,
+        horizon_idx: usize,
+        water_idx: usize,
+    ) -> Self {
         let color = |i: usize| {
             let [r, g, b, ..] = palette[i];
             [r, g, b]
         };
-        let sky = color(0);
-        let horizon = color(4);
-        let water = color(19);
+        let sky = color(sky_idx);
+        let horizon = color(horizon_idx);
+        let water = color(water_idx);
         let warm = horizon[0].saturating_sub(horizon[2]) >= 14
             && horizon[0].saturating_sub(horizon[1]) >= 10;
         let ambient = if warm {

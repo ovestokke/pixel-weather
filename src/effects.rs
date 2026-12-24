@@ -21,6 +21,10 @@ pub(crate) struct PaletteAnchors {
     pub(crate) night: &'static [u32; 27],
     pub(crate) fog_strong: fn(usize) -> bool,
     pub(crate) frost: fn(usize) -> bool,
+    pub(crate) sun_ink: u8,
+    pub(crate) cloud_a: usize,
+    pub(crate) cloud_b: usize,
+    pub(crate) cloud_edge_a: usize,
 }
 
 /// Motif-specific water reflection and glint parameters.
@@ -136,7 +140,7 @@ pub(crate) fn apply_sky_and_palette(
             );
         }
         // Frost on distant slopes and trees, not a white screen-wide tint.
-        if c.precipitation == Precipitation::Snow && (anchors.frost)(i) {
+        if (c.precipitation == Precipitation::Snow || c.frozen) && (anchors.frost)(i) {
             color = blend(color, blend(rgb(0x697f99), rgb(0xd0dce1), day), 0.26);
         }
         *dst = color;
@@ -145,9 +149,10 @@ pub(crate) fn apply_sky_and_palette(
     colors[CLOUD as usize] = if storm {
         blend(rgb(0x151f33), rgb(0x37495c), day)
     } else {
-        blend(colors[0], colors[7], 0.67)
+        blend(colors[anchors.cloud_a], colors[anchors.cloud_b], 0.67)
     };
-    colors[CLOUD_EDGE as usize] = blend(colors[3], colors[7], 0.51);
+    colors[CLOUD_EDGE as usize] =
+        blend(colors[anchors.cloud_edge_a], colors[anchors.cloud_b], 0.51);
     colors[FALL as usize] = if c.precipitation == Precipitation::Snow {
         blend(rgb(0x819ab5), rgb(0xe4e9e9), day)
     } else {
@@ -173,6 +178,7 @@ pub(crate) fn apply_sky_and_palette(
             skyline,
             horizon,
             sky_inks,
+            anchors.sun_ink,
             elev,
             sky.sun_hour_angle,
             None,
@@ -188,6 +194,7 @@ pub(crate) fn apply_sky_and_palette(
             skyline,
             horizon,
             sky_inks,
+            anchors.sun_ink,
             sky.moon_elevation,
             sky.moon_hour_angle,
             Some(sky.moon_phase),
@@ -276,6 +283,76 @@ pub(crate) fn draw_glints(
     }
 }
 
+pub(crate) fn draw_frozen_surface(
+    water: &mut [u8],
+    reflection_source: &[u8],
+    spec: &WaterSpec,
+    light_ice: u8,
+    mid_ice: u8,
+    dark_ice: u8,
+) {
+    let horizon = spec.horizon;
+    let rows = water.len() / WIDTH;
+    for (z, row) in water.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate() {
+        let band = (spec.band_for_depth)(z);
+        let sample = horizon.saturating_sub(1 + (z * 3 / 4).min(horizon - 1));
+        let source = &reflection_source[sample * WIDTH..(sample + 1) * WIDTH];
+        let table = &spec.reflections[band];
+        // Smooth, solid horizontal ice bands with crisp shore-edge shadows and no pixel noise.
+        let band_ice = if z < rows / 3 {
+            light_ice
+        } else if z < (rows * 3) / 4 {
+            mid_ice
+        } else {
+            dark_ice
+        };
+        for (x, (dst, &src)) in row.iter_mut().zip(source).enumerate() {
+            // Keep clean horizontal shore reflection strips near the shoreline only.
+            let near_shore = z < 5 || (z < 12 && !(62..=WIDTH - 62).contains(&x));
+            *dst = if near_shore {
+                table[src as usize]
+            } else {
+                band_ice
+            };
+        }
+    }
+    // Painterly solid ice-sheen shelves (horizontal clusters, matching the art contract).
+    for &(x0, z0, len, ink) in &[
+        (36i32, 8i32, 48i32, light_ice),
+        (142, 11, 56, light_ice),
+        (84, 18, 72, light_ice),
+        (24, 24, 38, dark_ice),
+        (178, 28, 44, light_ice),
+        (64, 34, 60, light_ice),
+        (132, 40, 52, dark_ice),
+        (42, 47, 68, mid_ice),
+        (154, 53, 46, light_ice),
+        (92, 58, 54, dark_ice),
+    ] {
+        if (0..rows as i32).contains(&z0) {
+            let row = z0 as usize * WIDTH;
+            let a = x0.clamp(0, WIDTH as i32) as usize;
+            let b = (x0 + len).clamp(0, WIDTH as i32) as usize;
+            water[row + a..row + b].fill(ink);
+        }
+    }
+    // Crisp, subtle hairline ice cracks.
+    for &(x0, z0, len, dx) in &[
+        (68i32, 16i32, 24i32, 1i32),
+        (164, 24, 26, -1),
+        (96, 42, 20, 1),
+        (142, 50, 22, -1),
+    ] {
+        for k in 0..len {
+            let x = x0 + k * dx;
+            let z = z0 + k / 4;
+            if (0..WIDTH as i32).contains(&x) && (0..rows as i32).contains(&z) {
+                water[z as usize * WIDTH + x as usize] = dark_ice;
+            }
+        }
+    }
+}
+
 pub(crate) fn draw_water_weather(
     pixels: &mut [u8],
     horizon: usize,
@@ -285,7 +362,7 @@ pub(crate) fn draw_water_weather(
 ) {
     let step = (phase / std::f64::consts::TAU * 192.0) as usize % 192;
     let water_rows = HEIGHT.saturating_sub(horizon + 6).max(1);
-    if matches!(c.precipitation, Precipitation::Rain | Precipitation::Sleet) {
+    if !c.frozen && matches!(c.precipitation, Precipitation::Rain | Precipitation::Sleet) {
         for i in 0..(8 + (c.intensity * 17.0) as usize) {
             let t = (step + noise(i + 303)) % 16;
             if t >= 9 {
@@ -314,7 +391,7 @@ pub(crate) fn draw_water_weather(
             run(pixels, x, y, (8 + noise(i + 73) % 53) as i32, ink);
         }
     }
-    if c.wind >= 12.0 && !c.fog {
+    if !c.frozen && c.wind >= 12.0 && !c.fog {
         let streaks = (c.wind - 6.0) as usize;
         let wind_base = horizon + 8;
         let wind_rows = HEIGHT.saturating_sub(wind_base + 5).max(1);
@@ -431,10 +508,12 @@ fn sky_pixel(pixels: &[u8], horizon: usize, sky_inks: u8, x: i32, y: i32) -> boo
         && pixels[y as usize * WIDTH + x as usize] < sky_inks
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_disc(
     pixels: &mut [u8],
     horizon: usize,
     sky_inks: u8,
+    sun_ink: u8,
     elevation: f64,
     hour_angle: f64,
     phase: Option<f64>,
@@ -455,7 +534,7 @@ fn draw_disc(
     let (terminator, waxing) = phase.map_or((-1.0, true), |p| {
         ((std::f64::consts::TAU * p).cos(), p < 0.5)
     });
-    let ink = if phase.is_some() { LIGHT } else { 5 };
+    let ink = if phase.is_some() { LIGHT } else { sun_ink };
     for dy in -r..=r {
         let row = f64::from(r * r - dy * dy).sqrt();
         let limit = row as i32;

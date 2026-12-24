@@ -1,8 +1,9 @@
 //! Indexed 256×190 Fjord landscape scene.
 
 use crate::effects::{
-    PaletteAnchors, WaterSpec, WeatherLook, apply_sky_and_palette, draw_air_weather, draw_glints,
-    draw_water_reflection, draw_water_weather, write_rgba, write_rgba_2x,
+    PaletteAnchors, WaterSpec, WeatherLook, apply_sky_and_palette, draw_air_weather,
+    draw_frozen_surface, draw_glints, draw_water_reflection, draw_water_weather, write_rgba,
+    write_rgba_2x,
 };
 use crate::weather::{Conditions, Sky};
 use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH, season};
@@ -65,6 +66,10 @@ const ANCHORS: PaletteAnchors = PaletteAnchors {
     night: &NIGHT,
     fog_strong: |i| (7..=13).contains(&i),
     frost: |i| matches!(i, 6..=11 | 15..=17),
+    sun_ink: 5,
+    cloud_a: 0,
+    cloud_b: 7,
+    cloud_edge_a: 3,
 };
 
 // Translate a skyline index into a reflection, or use the underlying water band.
@@ -195,16 +200,28 @@ impl Fjord {
         let phase = phase.rem_euclid(std::f64::consts::TAU);
         let (sky, water) = self.pixels.split_at_mut(WIDTH * HORIZON);
         sky.copy_from_slice(&self.skyline);
-        draw_water_reflection(water, SKYLINE, &WATER, phase);
-        let glints = self
+        let frozen = self
             .look
             .as_ref()
-            .map_or(Some((154, false)), |look| look.glints);
-        draw_glints(water, &WATER, phase, glints);
+            .is_some_and(|look| look.conditions.frozen);
+        if frozen {
+            draw_frozen_surface(water, SKYLINE, &WATER, 21, 20, 19);
+        } else {
+            draw_water_reflection(water, SKYLINE, &WATER, phase);
+            let glints = self
+                .look
+                .as_ref()
+                .map_or(Some((154, false)), |look| look.glints);
+            draw_glints(water, &WATER, phase, glints);
+        }
         if let Some(look) = &self.look {
             draw_water_weather(&mut self.pixels, HORIZON, 20, look.conditions, phase);
         }
-        let boat = (0.48 + 0.48 * phase.sin()).round_ties_even() as usize;
+        let boat = if frozen {
+            0
+        } else {
+            (0.48 + 0.48 * phase.sin()).round_ties_even() as usize
+        };
         for (dst, &src) in self.pixels[WIDTH * HORIZON..]
             .iter_mut()
             .zip(OVERLAYS[boat])

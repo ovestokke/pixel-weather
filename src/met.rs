@@ -505,6 +505,7 @@ impl Hour {
             intensity: min_intensity.max((self.amount / 4.0).sqrt()).min(1.0),
             fog: name.split('_').next() == Some("fog"),
             thunder,
+            frozen: self.temperature <= -4.0,
         }
     }
 }
@@ -846,6 +847,9 @@ mod tests {
             ..hours[1]
         };
         assert_eq!(fallback.conditions().precipitation, Precipitation::Snow);
+        assert!(fallback.conditions().frozen);
+        fallback.temperature = -1.0;
+        assert!(!fallback.conditions().frozen);
         fallback.amount = 0.0;
         fallback.symbol = "fog".into();
         assert!(fallback.conditions().fog);

@@ -19,6 +19,8 @@ pub struct Conditions {
     pub intensity: f32,
     pub fog: bool,
     pub thunder: bool,
+    /// Sustained sub-zero cold where calm inland water can freeze over.
+    pub frozen: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

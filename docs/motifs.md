@@ -6,9 +6,9 @@ Start with one scene and get the composition approved before porting its weather
 
 | Motif | Still and animation | Engine status |
 | --- | --- | --- |
-| Fjord | [`fjord.png`](../prototype/previews/landscapes/fjord.png), [`fjord.gif`](../prototype/previews/landscapes/fjord.gif) | Rust, with live weather and light |
-| Bryggene | [`bryggene.png`](../prototype/previews/landscapes/bryggene.png), [`bryggene.gif`](../prototype/previews/landscapes/bryggene.gif) | Python reference only |
-| Tjern | [`tjern.png`](../prototype/previews/landscapes/tjern.png), [`tjern.gif`](../prototype/previews/landscapes/tjern.gif) | Python reference only |
+| Fjord | [`fjord.png`](../prototype/previews/landscapes/fjord.png), [`fjord.gif`](../prototype/previews/landscapes/fjord.gif) | Rust, with live weather, light, frozen ice, and Christmas lights |
+| Bryggene | [`bryggene.png`](../prototype/previews/landscapes/bryggene.png), [`bryggene.gif`](../prototype/previews/landscapes/bryggene.gif) | Rust, with live weather, light, frozen river with skaters, and Christmas tree |
+| Tjern | [`tjern.png`](../prototype/previews/landscapes/tjern.png), [`tjern.gif`](../prototype/previews/landscapes/tjern.gif) | Rust, with live weather, light, frozen tarn with roe buck, and Christmas lights |
 
 [`prototype/tools/landscapes.py`](../prototype/tools/landscapes.py) contains the original indexed drawings. Do not modify it or regenerate files under `prototype/`. Use the GIF to judge the movement and the native PNG to judge the pixel shapes. For a port, match the existing composition before redesigning it.
 

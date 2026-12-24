@@ -31,10 +31,10 @@ SIZE = DISPLAY[0] * DISPLAY[1] * 4
 
 
 @contextmanager
-def producer(command, *options, env=None):
+def producer(command, *options, motif='fjord', env=None):
     with tempfile.TemporaryDirectory(prefix='pixel-weather-') as tmp:
         path = Path(tmp) / 'stream.sock'
-        with subprocess.Popen([*command, path, 'fjord', *options], env=env) as process:
+        with subprocess.Popen([*command, path, motif, *options], env=env) as process:
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
                     client.settimeout(2)
@@ -113,7 +113,14 @@ def smoke(command, *options, strict=True):
     with producer(command, *options) as (client, _), connect_buffer(client, strict_seals=strict):
         client.sendall(REQUEST + b'\x00')
         assert client.recv(1) == b'', 'accepted an oversized REQUEST'
-    print('Private socket: handshake, sealed buffer, 2× RGBA8, pacing, invalid packets and cleanup OK.')
+    if strict:
+        for extra in ('bryggene', 'tjern'):
+            with producer(command, *options, motif=extra) as (client, _), connect_buffer(client) as pixels:
+                request(client)
+                first = bytes(pixels)
+                request(client)
+                assert bytes(pixels) != first, f'{extra} did not animate'
+    print('Private socket: handshake, sealed buffer, 2× RGBA8, pacing, invalid packets, all motifs and cleanup OK.')
 
 
 def sigterm_smoke(command):

@@ -1,6 +1,6 @@
 # Pixel Weather
 
-Pixel-art weather engine with a platform-independent Rust renderer and a Linux adapter for Noctalia. The first release renders the fjord at 256×190.
+Pixel-art weather engine with a platform-independent Rust renderer and a Linux adapter for Noctalia. Renders `fjord`, `bryggene` and `tjern` at 256×190 with live astronomical lighting, weather, frozen-water scenes, and optional Christmas decorations.
 
 ## Reference implementation
 
@@ -29,13 +29,13 @@ This keeps a local test binary separate from any installed Noctalia plugin. Linu
 
 To review or share the engine source without the demos, run `cargo package --locked`. The `.crate` file contains the renderer, adapter, lockfile and the artwork needed to build the binary. This is an engine source archive, not a Noctalia catalog or a Cargo registry release. Use the full checkout for the Python reference tests and gallery tools.
 
-## Artwork and new motifs
+## Artwork and motifs
 
-See [Making a motif](docs/motifs.md) for the art brief, source locations, previews and reference checks. [AGENTS.md](AGENTS.md) points coding agents to this workflow. Bryggene and Tjern have reference PNGs and loops, but are not Rust scenes yet.
+See [Making a motif](docs/motifs.md) for the art brief, source locations, previews and reference checks. [AGENTS.md](AGENTS.md) points coding agents to this workflow. All three reference motifs (`fjord`, `bryggene` and `tjern`) are implemented in Rust with 80-frame pixel-exact reference checks, live weather, frozen-water states (`<= -4 °C`), and Christmas details.
 
-## Build and test the fjord
+## Build and test the motifs
 
-The Rust library renders at 256×190. It embeds two versions of the skyline (with and without the reference sun), the reference palette, and two foreground layers from `assets/fjord/`. Rust draws the water and selects the boat position at runtime. To regenerate the layers from Python, run `python3 tools/export_fjord.py --export`.
+The Rust library renders at 256×190 across `fjord`, `bryggene` and `tjern`. Each scene embeds its indexed reference layers and palette under `assets/<motif>/`. To regenerate the layers from Python, run `python3 tools/export_fjord.py --export`, `python3 tools/export_bryggene.py --export`, or `python3 tools/export_tjern.py --export`.
 
 On Linux, build with Rust 1.88 or later. The reference checks also need Python and Pillow (12.1 or later).
 
@@ -43,12 +43,14 @@ On Linux, build with Rust 1.88 or later. The reference checks also need Python a
 cargo test --release
 cargo build --release --bins --examples
 python3 tools/export_fjord.py --check target/release/examples/dump_fjord
+python3 tools/export_bryggene.py --check target/release/examples/dump_bryggene
+python3 tools/export_tjern.py --check target/release/examples/dump_tjern
 python3 tools/check_stream.py
 ```
 
-The visual test compares every RGBA pixel in all 80 frames of the Python loop. The stream test uses a private socket and checks the handshake, shared buffer, 2× output and cleanup after disconnect. It does not launch Noctalia or touch an installed plugin.
+The visual tests compare every RGBA pixel in all 80 frames of each Python loop (240 frames total). The stream test uses a private socket and checks the handshake, shared buffer, 2× output, all three motifs, `SIGTERM` cleanup, and status/fixture modes. It does not launch Noctalia or touch an installed plugin.
 
-Run `target/release/pixel-weather SOCKET_PATH fjord` with a socket path that does not exist in a private runtime directory. The producer waits up to five seconds for a client. Only `fjord` is implemented; `bryggene` and `tjern` report that they have not been ported.
+Run `target/release/pixel-weather SOCKET_PATH MOTIF` (`fjord`, `bryggene`, or `tjern`) with a socket path that does not exist in a private runtime directory. The producer waits up to five seconds for a client.
 
 ## Local scene gallery
 
@@ -61,17 +63,22 @@ python3 -m http.server 8766 --bind 127.0.0.1 --directory target/gallery
 
 Open [localhost:8766](http://127.0.0.1:8766), or open `target/gallery/index.html` directly. The gallery shows all three landscapes and the fjord's weather demos. Bryggene and Tjern use the Python reference exports. The gallery does not fetch live weather data or require internet access at runtime.
 
-## Fjord weather
+## Weather, frost, and seasonal details
 
-The adapter uses the current time and coordinates to calculate sun and moon positions. The fjord can show dawn, sunset, blue hour, night, cloud, fog, wind, rain, sleet, snow and thunderstorms. Weather and light combine independently. Heavy cloud and precipitation hide the sun and moon. The sun never appears below the horizon. These approximate astronomical positions are for the artwork, not precise rise/set predictions.
+The adapter uses the current time and coordinates to calculate sun and moon positions. Every motif can show dawn, sunset, blue hour, night, cloud, fog, wind, rain, sleet, snow, thunderstorms, and frozen water (`<= -4 °C`). Weather, temperature frost, light, and seasonal decorations combine independently:
 
-To make an offline contact sheet and a few animations, build the release examples and run:
+- **Frozen water (`<= -4 °C`):** calm ice replaces rippling reflections and rain rings. `fjord` freezes around a still sailboat; `tjern` shows an antlered roe buck on the frozen tarn; `bryggene` shows three ice skaters gliding on frozen Nidelva.
+- **Christmas (20 December–4 January, system-local date):** warm lights on the spruce and sailboat in `fjord`, warm lights in the crooked pine in `tjern`, and a grand lit city Christmas tree on the quayside plus bridge lights in `bryggene`.
+
+Heavy cloud and precipitation hide the sun and moon. The sun never appears below the horizon. These approximate astronomical positions are for the artwork, not precise rise/set predictions.
+
+To make offline contact sheets and 2× animations for all motifs, build the release examples and run:
 
 ```sh
-python3 tools/preview_weather.py --gif night --gif storm --gif snow
+python3 tools/preview_motifs.py fjord tjern bryggene
 ```
 
-The files go to `target/demo/`. Contact sheet captions require DejaVu Sans. The demo uses fixed inputs and does not request weather data. Add `--gif christmas` to preview the decorated fjord at night. In the Linux adapter, the foreground spruce and sailboat have warm lights from 20 December through 4 January inclusive, using the system-local date of the hour on screen. The overlay does not change forecast effects.
+Files go to `target/review/` (with an overview page at `target/review/index.html`). For fjord-only demos, `python3 tools/preview_weather.py --gif night --gif storm --gif snow --gif christmas` writes to `target/demo/`. Contact sheet captions require DejaVu Sans. The demos use fixed inputs and do not request weather data.
 
 For a clear-sky solar and lunar path demo using Rome's coordinates, build the release examples and run `python3 tools/preview_rome_sky.py 2026-12-25`. The plot shows the geometric altitude calculated by the renderer. It is not an ephemeris or a live weather forecast.
 
