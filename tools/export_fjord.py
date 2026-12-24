@@ -59,9 +59,9 @@ def check(binary):
     for i in range(frames):
         reference = landscapes.fjord(math.tau * i / frames).convert('RGBA')
         actual = Image.frombytes('RGBA', landscapes.SIZE, raw[i * size:(i + 1) * size])
-        diff = ImageChops.difference(reference, actual).getbbox(alpha_only=False)
-        if diff:
-            raise SystemExit(f'Frame {i}: differing area {diff}')
+        if actual.tobytes() != reference.tobytes():
+            diff = ImageChops.difference(reference.convert('RGB'), actual.convert('RGB')).getbbox()
+            raise SystemExit(f'Frame {i}: differing area {diff or "alpha"}')
     print(f'{frames} frames match Pillow pixel for pixel (256×190 RGBA).')
 
 

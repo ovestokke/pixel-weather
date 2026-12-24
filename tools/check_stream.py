@@ -90,7 +90,7 @@ def request(client):
 
 
 def smoke(command, *options, strict=True):
-    from PIL import Image, ImageChops
+    from PIL import Image
 
     with producer(command, *options) as (client, _), connect_buffer(client, strict_seals=strict) as pixels:
         if strict:
@@ -102,8 +102,7 @@ def smoke(command, *options, strict=True):
         image = Image.frombytes('RGBA', DISPLAY, first)
         assert image.getchannel('A').getextrema() == (255, 255)
         native = image.resize((256, 190), Image.Resampling.NEAREST)
-        assert ImageChops.difference(image, native.resize(DISPLAY, Image.Resampling.NEAREST)
-                                    ).getbbox(alpha_only=False) is None
+        assert image.tobytes() == native.resize(DISPLAY, Image.Resampling.NEAREST).tobytes()
         assert not select.select([client], [], [], .2)[0], 'unsolicited frame after REQUEST'
         assert bytes(pixels) == first, 'buffer changed while the client owned it'
         request(client)
