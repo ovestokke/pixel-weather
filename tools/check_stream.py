@@ -114,7 +114,7 @@ def smoke(command, *options, strict=True):
         client.sendall(REQUEST + b'\x00')
         assert client.recv(1) == b'', 'accepted an oversized REQUEST'
     if strict:
-        for extra in ('bryggene', 'tjern'):
+        for extra in ('bryggene', 'tjern', 'munkegata'):
             with producer(command, *options, motif=extra) as (client, _), connect_buffer(client) as pixels:
                 request(client)
                 first = bytes(pixels)

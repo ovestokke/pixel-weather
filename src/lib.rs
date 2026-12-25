@@ -4,6 +4,7 @@ mod bryggene;
 mod effects;
 mod fjord;
 mod hud;
+mod munkegata;
 mod panel_theme;
 mod season;
 mod tjern;
@@ -12,6 +13,7 @@ pub mod weather;
 pub use bryggene::Bryggene;
 pub use fjord::Fjord;
 pub use hud::{Hud, HudLocale, TempUnit};
+pub use munkegata::Munkegata;
 pub use panel_theme::{PanelTheme, Rgb};
 pub use season::Season;
 pub use tjern::Tjern;
@@ -42,6 +44,7 @@ pub enum MotifKind {
     Fjord,
     Bryggene,
     Tjern,
+    Munkegata,
 }
 
 impl MotifKind {
@@ -50,6 +53,7 @@ impl MotifKind {
             "fjord" => Some(Self::Fjord),
             "bryggene" => Some(Self::Bryggene),
             "tjern" => Some(Self::Tjern),
+            "munkegata" => Some(Self::Munkegata),
             _ => None,
         }
     }
@@ -59,11 +63,15 @@ impl MotifKind {
             Self::Fjord => "fjord",
             Self::Bryggene => "bryggene",
             Self::Tjern => "tjern",
+            Self::Munkegata => "munkegata",
         }
     }
 
     pub fn is_implemented(self) -> bool {
-        matches!(self, Self::Fjord | Self::Bryggene | Self::Tjern)
+        matches!(
+            self,
+            Self::Fjord | Self::Bryggene | Self::Tjern | Self::Munkegata
+        )
     }
 
     pub fn build(self) -> Option<Motif> {
@@ -71,6 +79,7 @@ impl MotifKind {
             Self::Fjord => Some(Motif::Fjord(Box::default())),
             Self::Bryggene => Some(Motif::Bryggene(Box::default())),
             Self::Tjern => Some(Motif::Tjern(Box::default())),
+            Self::Munkegata => Some(Motif::Munkegata(Box::default())),
         }
     }
 }
@@ -80,6 +89,7 @@ pub enum Motif {
     Fjord(Box<Fjord>),
     Bryggene(Box<Bryggene>),
     Tjern(Box<Tjern>),
+    Munkegata(Box<Munkegata>),
 }
 
 impl Scene for Motif {
@@ -88,6 +98,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.set_season(season),
             Self::Bryggene(scene) => scene.set_season(season),
             Self::Tjern(scene) => scene.set_season(season),
+            Self::Munkegata(scene) => scene.set_season(season),
         }
     }
 
@@ -96,6 +107,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.set_hud(hud),
             Self::Bryggene(scene) => scene.set_hud(hud),
             Self::Tjern(scene) => scene.set_hud(hud),
+            Self::Munkegata(scene) => scene.set_hud(hud),
         }
     }
 
@@ -104,6 +116,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.set_weather(sky, conditions),
             Self::Bryggene(scene) => scene.set_weather(sky, conditions),
             Self::Tjern(scene) => scene.set_weather(sky, conditions),
+            Self::Munkegata(scene) => scene.set_weather(sky, conditions),
         }
     }
 
@@ -112,6 +125,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.panel_theme(),
             Self::Bryggene(scene) => scene.panel_theme(),
             Self::Tjern(scene) => scene.panel_theme(),
+            Self::Munkegata(scene) => scene.panel_theme(),
         }
     }
 
@@ -120,6 +134,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.draw(phase),
             Self::Bryggene(scene) => scene.draw(phase),
             Self::Tjern(scene) => scene.draw(phase),
+            Self::Munkegata(scene) => scene.draw(phase),
         }
     }
 
@@ -128,6 +143,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.write_rgba(out),
             Self::Bryggene(scene) => scene.write_rgba(out),
             Self::Tjern(scene) => scene.write_rgba(out),
+            Self::Munkegata(scene) => scene.write_rgba(out),
         }
     }
 
@@ -136,6 +152,7 @@ impl Scene for Motif {
             Self::Fjord(scene) => scene.write_rgba_2x(out),
             Self::Bryggene(scene) => scene.write_rgba_2x(out),
             Self::Tjern(scene) => scene.write_rgba_2x(out),
+            Self::Munkegata(scene) => scene.write_rgba_2x(out),
         }
     }
 }
@@ -145,13 +162,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn motif_lookup_builds_all_three_scenes() {
+    fn motif_lookup_builds_all_scenes() {
         assert_eq!(MotifKind::parse("fjord"), Some(MotifKind::Fjord));
         assert_eq!(MotifKind::parse("bryggene"), Some(MotifKind::Bryggene));
         assert_eq!(MotifKind::parse("tjern"), Some(MotifKind::Tjern));
+        assert_eq!(MotifKind::parse("munkegata"), Some(MotifKind::Munkegata));
         assert_eq!(MotifKind::parse("unknown"), None);
         let mut buf = vec![0; DISPLAY_BYTES];
-        for kind in [MotifKind::Fjord, MotifKind::Bryggene, MotifKind::Tjern] {
+        for kind in [
+            MotifKind::Fjord,
+            MotifKind::Bryggene,
+            MotifKind::Tjern,
+            MotifKind::Munkegata,
+        ] {
             assert!(kind.is_implemented());
             let mut motif = kind.build().unwrap();
             motif.draw(0.0);

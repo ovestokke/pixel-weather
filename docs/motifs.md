@@ -9,6 +9,16 @@ Start with one scene and get the composition approved before porting its weather
 | Fjord | [`fjord.png`](../previews/fjord.png), [`fjord.gif`](../previews/fjord.gif) | Sailboat and kayaker, live weather, light, frozen ice, and Christmas lights |
 | Bryggene | [`bryggene.png`](../previews/bryggene.png), [`bryggene.gif`](../previews/bryggene.gif) | Gamle Bybro with walkers, birds, chimney smoke, frozen river with skaters, and Christmas tree |
 | Tjern | [`tjern.png`](../previews/tjern.png), [`tjern.gif`](../previews/tjern.gif) | Forest tarn with ducks, live weather, light, frozen tarn with roe deer, and Christmas lights |
+| Munkegata | [`munkegata.png`](../previews/munkegata.png), [`munkegata.gif`](../previews/munkegata.gif) | Torvet in Trondheim, with fair-weather walkers, streetlights, reflections in puddles, fog and winter ice |
+
+`python3 tools/munkegata.py` rebuilds the indexed layers in `assets/munkegata/` and writes the dry scene at 1× and 2× to `target/munkegata/`.
+
+Generate offline stills, native weather sheets with and without the HUD, and 2× GIFs in `target/review/munkegata/`:
+
+```sh
+cargo build --locked --release --example dump_motif_weather
+python3 tools/preview_motifs.py munkegata
+```
 
 ## Art brief
 

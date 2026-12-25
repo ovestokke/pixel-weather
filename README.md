@@ -2,11 +2,13 @@
 
 Rust pixel-art weather engine for [Noctalia](https://noctalia.dev/) on Linux (`x86_64` and `aarch64`).
 
-It renders three 256×190 Norwegian scenes scaled 2× (512×380) with astronomical lighting and optional [MET Norway](https://www.met.no/) forecasts: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), and Tjern (forest tarn with ducks during the day). At −4 °C or below, the water freezes over with skaters on Nidelva and a roe deer on the tarn. From 20 December to 4 January, Christmas lights appear in each scene.
+It renders four 256×190 Norwegian scenes scaled 2× (512×380) with astronomical lighting and optional [MET Norway](https://www.met.no/) forecasts: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), Tjern (forest tarn with ducks during the day), and Munkegata (looking south from Torvet in Trondheim). At −4 °C or below, water scenes freeze over with skaters on Nidelva and a roe deer on the tarn. From 20 December to 4 January, seasonal lighting is enabled.
 
-| Fjord | Bryggene | Tjern |
-| --- | --- | --- |
-| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) |
+| Fjord | Bryggene | Tjern | Munkegata |
+| --- | --- | --- | --- |
+| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) | ![Lamplight reflected in puddles on Torvet](previews/munkegata.gif) |
+
+Munkegata requires version 0.4.0 or later of both the engine and the Noctalia plugin.
 
 ## Install in Noctalia
 
@@ -51,7 +53,7 @@ pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] \
   [--offline | --fixture | --met-user-agent UA]
 ```
 
-- `MOTIF` is `fjord`, `bryggene`, or `tjern`.
+- `MOTIF` is `fjord`, `bryggene`, `tjern`, or `munkegata`.
 - `--lat` and `--lon` must be given together.
 - `--temp-unit` accepts `c` (Celsius, default) or `k` (Kelvin). Fahrenheit is rejected.
 - The Linux adapter serves a private `0600` `AF_UNIX` `SOCK_SEQPACKET` socket with a sealed (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`) RGBA8 shared buffer at 512×380, one frame per client request. It exits and cleans up its socket files on disconnect, `SIGTERM`, or `SIGINT`.
@@ -79,8 +81,8 @@ See [`docs/motifs.md`](docs/motifs.md) for the pixel-art brief and palette rules
 ## Repository layout
 
 - `src/` — Rust renderer, astronomical lighting, weather effects, MET client, and Linux pixel-stream adapter.
-- `assets/<motif>/` — embedded indexed layers and palettes for `fjord`, `bryggene`, and `tjern`.
-- `previews/` — animated GIF and static PNG previews of all three motifs.
+- `assets/<motif>/` — embedded indexed layers and palettes for `fjord`, `bryggene`, `tjern`, and `munkegata`.
+- `previews/` — animated GIF and static PNG previews of the motifs.
 - `tools/` — private-socket stream test (`check_stream.py`), static release builder, and license notice collector.
 
 ## License and credits

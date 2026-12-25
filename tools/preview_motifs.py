@@ -32,16 +32,40 @@ SHEET_MODES = [
 ]
 
 GIF_MODES = [
-    'reference', 'clear', 'sunset', 'night', 'rain', 'snow',
+    'reference', 'clear', 'sunset', 'night', 'rain', 'rain-night', 'snow',
     'frozen', 'frozen-night', 'christmas', 'frozen-christmas',
 ]
 
 
-def render_frames(motif, mode, count):
-    raw = subprocess.check_output([BINARY, motif, mode, str(count)])
+def render_frames(motif, mode, count, hud=False):
+    command = [BINARY, motif, mode, str(count)]
+    if hud:
+        command.append('--hud')
+    raw = subprocess.check_output(command)
     assert len(raw) == BYTES * count
     return [Image.frombytes('RGBA', SIZE, raw[i:i + BYTES]).convert('RGB')
             for i in range(0, len(raw), BYTES)]
+
+
+def write_sheet(motif, dest, hud):
+    w, h = SIZE
+    caption = 24
+    sheet = Image.new('RGB', (4 * w, 4 * (h + caption)), '#111a2b')
+    pen = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype('DejaVuSans.ttf', 13)
+    except OSError:
+        font = ImageFont.load_default()
+    for i, (mode, label) in enumerate(SHEET_MODES):
+        x, y = (i % 4) * w, (i // 4) * (h + caption)
+        img = render_frames(motif, mode, 1, hud=hud)[0]
+        palette = img.getcolors(maxcolors=32)
+        assert palette is not None, f'{motif}/{mode} exceeded 32 colors'
+        colors = len(palette)
+        sheet.paste(img, (x, y))
+        pen.text((x + 8, y + h + 4), f'{label} ({colors} farger)', fill='#e9e5d5', font=font)
+    suffix = '-hud' if hud else ''
+    sheet.save(dest / f'{motif}-sheet{suffix}.png')
 
 
 def build_motif(motif):
@@ -58,23 +82,8 @@ def build_motif(motif):
     xmas.save(dest / f'{motif}-christmas-1x.png')
     xmas.resize((512, 380), Image.Resampling.NEAREST).save(dest / f'{motif}-christmas-2x.png')
 
-    # Contact sheet (4x4 = 16 states) at 1x native + 2x scaled version for easy review.
-    w, h = SIZE
-    caption = 24
-    sheet = Image.new('RGB', (4 * w, 4 * (h + caption)), '#111a2b')
-    pen = ImageDraw.Draw(sheet)
-    try:
-        font = ImageFont.truetype('DejaVuSans.ttf', 13)
-    except OSError:
-        font = ImageFont.load_default()
-    for i, (mode, label) in enumerate(SHEET_MODES):
-        x, y = (i % 4) * w, (i // 4) * (h + caption)
-        img = render_frames(motif, mode, 1)[0]
-        colors = len(img.getcolors(maxcolors=256) or [])
-        assert colors <= 32, f'{motif}/{mode} exceeded 32 colors ({colors})'
-        sheet.paste(img, (x, y))
-        pen.text((x + 8, y + h + 4), f'{label} ({colors} farger)', fill='#e9e5d5', font=font)
-    sheet.save(dest / f'{motif}-sheet.png')
+    for hud in (False, True):
+        write_sheet(motif, dest, hud)
 
     # Seamless 2x nearest-neighbour animated GIF loops.
     count = 80
@@ -109,6 +118,7 @@ def write_index(motifs):
     <figure><img src="{motif}/{motif}-2x.png" width="512" height="380" alt="{title} 2x"><figcaption>2× nearest-neighbour (512×380)</figcaption></figure>
   </div>
   <figure><img src="{motif}/{motif}-sheet.png" alt="{title} kontaktark"><figcaption>{title} · 16 lys-/vær-/sesongtilstander</figcaption></figure>
+  <figure><img src="{motif}/{motif}-sheet-hud.png" alt="{title} kontaktark med HUD"><figcaption>{title} · Med HUD</figcaption></figure>
   <div class="grid">{gifs}</div>
 </section>''')
     html = f'''<!doctype html>
@@ -124,7 +134,7 @@ def write_index(motifs):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('motifs', nargs='*', default=['fjord', 'tjern', 'bryggene'])
+    parser.add_argument('motifs', nargs='*', default=['fjord', 'tjern', 'bryggene', 'munkegata'])
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     for m in args.motifs:

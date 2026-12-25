@@ -5,7 +5,9 @@ use pixel_weather::{HEIGHT, Hud, HudLocale, MotifKind, Scene, Season, TempUnit, 
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args().skip(1);
-    let motif_name = args.next().expect("motif name (fjord, bryggene, tjern)");
+    let motif_name = args
+        .next()
+        .expect("motif name (fjord, bryggene, tjern, munkegata)");
     let mode = args.next().expect("weather demo name");
     let frames: usize = args.next().expect("frame count").parse().expect("integer");
     let mut scene = MotifKind::parse(&motif_name)
@@ -110,6 +112,21 @@ fn main() -> io::Result<()> {
             c.frozen = true;
         }
         _ => panic!("unknown scene mode {mode}"),
+    }
+    if args.next().as_deref() == Some("--hud") && mode != "kelvin" {
+        let temperature = if c.frozen {
+            -6.0
+        } else if c.precipitation == Precipitation::Snow {
+            -1.0
+        } else if c.chilly || c.precipitation == Precipitation::Sleet {
+            2.0
+        } else {
+            12.0
+        };
+        scene.set_hud(Hud::new(
+            "Trondheim",
+            Some((temperature, c.wind, Some(245.0))),
+        ));
     }
     if matches!(mode.as_str(), "christmas" | "frozen-christmas") {
         scene.set_season(Season::Christmas);
