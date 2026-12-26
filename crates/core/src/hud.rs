@@ -22,7 +22,7 @@ pub enum TempUnit {
 
 pub struct Hud {
     ink: Vec<(usize, u8)>,
-    pub(crate) sky_gap: (i32, i32),
+    sky_gap: (i32, i32),
 }
 
 impl Hud {
@@ -104,7 +104,13 @@ impl Hud {
         }
     }
 
-    pub(crate) fn draw(&self, pixels: &mut [u8]) {
+    /// Horizontal space between labels for celestial bodies in the HUD rows.
+    pub fn sky_gap(&self) -> (i32, i32) {
+        self.sky_gap
+    }
+
+    /// Draw the overlay last, on a native-resolution indexed frame.
+    pub fn draw(&self, pixels: &mut [u8]) {
         for &(i, ink) in &self.ink {
             pixels[i] = ink;
         }

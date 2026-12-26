@@ -12,6 +12,18 @@ permissions:
   contents: read
 
 jobs:
+  android:
+    name: Android ARM64 libraries
+    runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: 1.88.0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.88.0 --profile minimal --target aarch64-linux-android
+      - run: cargo build --locked --release --target aarch64-linux-android -p pixel-weather-core -p pixel-weather-scenes
+
   build:
     name: Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -42,7 +54,7 @@ jobs:
       - name: Build and verify the static executable
         run: |
           set -eu
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           sh tools/build_linux_release.sh "${{ matrix.arch }}" "dist-${{ matrix.arch }}"
           binary="dist-${{ matrix.arch }}/pixel-weather-linux-${{ matrix.arch }}"
           test "$("$binary" --version)" = "pixel-weather $version"
@@ -60,7 +72,7 @@ jobs:
 
   bundle:
     name: Bundle and checksums
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -73,7 +85,7 @@ jobs:
       - name: Assemble the deterministic release bundle
         run: |
           set -eu
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" != "v$version" ]; then
             echo "Tag ${GITHUB_REF_NAME:-} does not match Cargo package version v$version." >&2
             exit 1
@@ -139,7 +151,7 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           test "$(git cat-file -t "refs/tags/$tag")" = "tag"
           git cat-file -p "refs/tags/$tag" | grep -Eq '^-----BEGIN (SSH|PGP) SIGNATURE-----$'
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           test "$tag" = "v$version"
           test "$(cat bundle/VERSION)" = "$version"
           (cd bundle && sha256sum -c SHA256SUMS)

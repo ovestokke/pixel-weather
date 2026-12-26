@@ -1,23 +1,4 @@
-//! Optional calendar overlays, independent of forecast conditions.
-
 use crate::WIDTH;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Season {
-    #[default]
-    Plain,
-    Christmas,
-}
-
-impl Season {
-    /// Use the date of the hour shown by the panel (system-local in Noctalia).
-    pub fn for_date(month: u32, day: u32) -> Self {
-        match (month, day) {
-            (12, 20..=31) | (1, 1..=4) => Self::Christmas,
-            _ => Self::Plain,
-        }
-    }
-}
 
 // Fjord's approved art has no pixels at palette index 17. The lit tips below
 // are attached to the spruce rooted at (28, 181), not to the water behind it.
@@ -67,20 +48,5 @@ pub(crate) fn decorate_fjord(pixels: &mut [u8], palette: &mut [[u8; 8]; 32], boa
     }
     for (x, y) in BOAT_LIGHTS {
         pixels[(y + boat_bob) * WIDTH + x] = AMBER;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn christmas_wraps_across_new_year_only_in_its_window() {
-        for (month, day) in [(12, 20), (12, 31), (1, 1), (1, 4)] {
-            assert_eq!(Season::for_date(month, day), Season::Christmas);
-        }
-        for (month, day) in [(12, 19), (1, 5), (6, 24)] {
-            assert_eq!(Season::for_date(month, day), Season::Plain);
-        }
     }
 }

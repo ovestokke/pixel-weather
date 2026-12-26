@@ -48,7 +48,7 @@ if readelf -lW "$bin" | grep -qw INTERP || readelf -dW "$bin" | grep -qw NEEDED;
     echo 'Refusing an executable with a dynamic loader or shared libraries.' >&2
     exit 1
 fi
-version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
 if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" != "v$version" ]; then
     echo "Tag does not match Cargo package version v$version." >&2
     exit 1

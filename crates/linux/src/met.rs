@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pixel_weather::weather::{Conditions, Precipitation, Sky};
-use pixel_weather::{PanelTheme, Rgb};
+use pixel_weather::{GroundInterval, GroundState, PanelTheme, Rgb};
 use serde::{Deserialize, Serialize};
 
 use crate::options::{Mode, Options};
@@ -93,6 +93,8 @@ impl DailySample {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Update {
     state: State,
+    ground: GroundState,
+    revision: Option<GroundState>,
     current: Option<ForecastPoint>,
     hourly: Vec<ForecastPoint>,
     daily_samples: Vec<DailySample>,
@@ -102,10 +104,31 @@ impl Update {
     fn empty(state: State) -> Self {
         Self {
             state,
+            ground: GroundState::default(),
+            revision: None,
             current: None,
             hourly: Vec::new(),
             daily_samples: Vec::new(),
         }
+    }
+
+    // Always start from the same checkpoint, even after previewing a later hour.
+    fn ground_at(&self, at: i64) -> GroundState {
+        let intervals = self.hourly.iter().map(|point| {
+            let o = &point.observation;
+            GroundInterval {
+                start_unix: o.forecast_at_unix,
+                end_unix: o.forecast_at_unix.saturating_add(3600),
+                temperature_c: o.temperature_c,
+                precipitation: point.conditions.precipitation,
+                mm_per_hour: o.precipitation_mm_per_hour,
+            }
+        });
+        let base = self
+            .revision
+            .filter(|g| g.at_unix() <= at)
+            .unwrap_or(self.ground);
+        base.at(at, intervals).unwrap_or(base)
     }
 
     fn selected(&self, at: Option<i64>) -> Option<&ForecastPoint> {
@@ -230,7 +253,10 @@ impl Weather {
         Ok(weather)
     }
 
-    pub(crate) fn current(&mut self, requested: Option<i64>) -> (Sky, Conditions, Option<i64>) {
+    pub(crate) fn current(
+        &mut self,
+        requested: Option<i64>,
+    ) -> (Sky, Conditions, GroundState, Option<i64>) {
         if let Some(rx) = &self.updates {
             for update in rx.try_iter() {
                 self.current = update;
@@ -242,9 +268,11 @@ impl Weather {
         let conditions = selected
             .or(self.current.current.as_ref())
             .map_or_else(Conditions::default, |p| p.conditions);
+        let instant = at.unwrap_or_else(unix_now);
         (
-            Sky::at(at.unwrap_or_else(unix_now) as f64, lat, lon),
+            Sky::at(instant as f64, lat, lon),
             conditions,
+            self.current.ground_at(instant),
             at,
         )
     }
@@ -376,6 +404,8 @@ fn fixture(now: i64, location: (f64, f64)) -> Update {
     }
     Update {
         state: State::Fixture,
+        ground: GroundState::new(start, 0.),
+        revision: None,
         current: hourly.first().cloned(),
         hourly,
         daily_samples,
@@ -384,6 +414,13 @@ fn fixture(now: i64, location: (f64, f64)) -> Update {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Cache {
+    // Water equivalent at the start of hours[0], scoped to this location's cache.
+    #[serde(default)]
+    snow_mm: f64,
+    // A forecast revision can replace snow with clear skies mid-hour. Keep
+    // what already fell, while retaining the hour-start state for the picker.
+    #[serde(default)]
+    revision: Option<(i64, f64)>,
     expires: i64,
     retry_at: i64,
     last_modified: Option<String>,
@@ -403,6 +440,46 @@ struct Hour {
 }
 
 impl Cache {
+    fn ground_at(&self, at: i64) -> GroundState {
+        let Some(first) = self.hours.first() else {
+            return GroundState::new(at, 0.);
+        };
+        let base = self
+            .revision
+            .filter(|(t, _)| *t >= first.at && *t <= at)
+            .map_or_else(
+                || GroundState::new(first.at, self.snow_mm),
+                |(t, mm)| GroundState::new(t, mm),
+            );
+        let intervals = self
+            .hours
+            .iter()
+            .take_while(|h| h.at < at)
+            .map(|h| GroundInterval {
+                start_unix: h.at,
+                end_unix: h.at.saturating_add(3600),
+                temperature_c: h.temperature,
+                precipitation: h.conditions().precipitation,
+                mm_per_hour: h.amount,
+            });
+        base.at(at, intervals).unwrap_or(base)
+    }
+
+    fn replace_hours(&mut self, hours: Vec<Hour>, now: i64) {
+        // Only actual forecast refreshes advance persisted snow, never previews.
+        let (initial, revision) = match (self.hours.first(), hours.first()) {
+            (Some(old), Some(new)) if new.at >= old.at && self.within_stale_limit(now) => {
+                let initial = self.ground_at(new.at.min(now)).snow_mm();
+                let revision = (now > new.at).then(|| (now, self.ground_at(now).snow_mm()));
+                (initial, revision)
+            }
+            _ => (0., None),
+        };
+        self.snow_mm = initial;
+        self.revision = revision;
+        self.hours = hours;
+    }
+
     fn clamp_timestamps(&mut self, now: i64) {
         let cap = now.saturating_add(MAX_CACHE_TTL);
         if self.expires > cap {
@@ -447,6 +524,12 @@ impl Cache {
         };
         Update {
             state,
+            ground: hour.map_or_else(GroundState::default, |h| self.ground_at(h.at)),
+            revision: hour.and_then(|h| {
+                self.revision
+                    .filter(|(t, _)| *t > h.at && *t <= now)
+                    .map(|(t, mm)| GroundState::new(t, mm))
+            }),
             current: hour.map(ForecastPoint::from_hour),
             hourly,
             daily_samples,
@@ -794,7 +877,7 @@ fn fetch(agent: &ureq::Agent, url: &str, cache: &mut Cache, now: i64) -> Result<
                 .limit(BODY_LIMIT)
                 .read_to_vec()
                 .map_err(|err| FetchError::Http(err.into()))?;
-            cache.hours = normalize(&body).map_err(FetchError::Http)?;
+            cache.replace_hours(normalize(&body).map_err(FetchError::Http)?, now);
             cache.expires = expires;
             cache.last_modified = last_modified;
         }
@@ -855,6 +938,63 @@ mod tests {
         fallback.symbol = "fog".into();
         assert!(fallback.conditions().fog);
         assert_eq!(fallback.conditions().precipitation, Precipitation::None);
+    }
+
+    #[test]
+    fn ground_uses_elapsed_hours_not_the_order_of_preview_requests() {
+        let point = |at, temperature, symbol: &str, amount| Hour {
+            at,
+            temperature,
+            symbol: symbol.into(),
+            amount,
+            cloud: 0.,
+            wind: 0.,
+            wind_from_deg: None,
+        };
+        let clear = || {
+            vec![
+                point(3600, -6., "clearsky_day", 0.),
+                point(7200, 4., "fair_day", 0.),
+                point(10800, 4., "fair_day", 0.),
+            ]
+        };
+        let mut cache = Cache {
+            expires: 86400,
+            hours: vec![point(0, -3., "snow", 2.)],
+            ..Cache::default()
+        };
+        cache.hours.extend(clear());
+        let update = cache.snapshot(1800, true);
+        for (at, mm) in [
+            (10800, 1.4),
+            (3600, 2.),
+            (0, 0.),
+            (7200, 2.),
+            (10800, 1.4),
+            (1800, 1.),
+        ] {
+            assert!((update.ground_at(at).snow_mm() - mm).abs() < 1e-6);
+        }
+        // A newer forecast for this same hour must not retrospectively
+        // erase the first half hour of snowfall or count it a second time.
+        let mut partial = Cache {
+            expires: 86400,
+            hours: vec![point(0, -3., "snow", 2.)],
+            ..Cache::default()
+        };
+        partial.replace_hours(vec![point(0, -3., "fair_day", 0.)], 1800);
+        let revised = partial.snapshot(1900, true);
+        assert_eq!(revised.ground_at(0).snow_mm(), 0.);
+        assert_eq!(revised.ground_at(2500).snow_mm(), 1.);
+        partial.replace_hours(clear(), 3600);
+        assert_eq!(partial.ground_at(3600).snow_mm(), 1.);
+
+        cache.replace_hours(clear(), 3700);
+        cache.replace_hours(clear(), 3900);
+        let restored: Cache = serde_json::from_slice(&serde_json::to_vec(&cache).unwrap()).unwrap();
+        let update = restored.snapshot(4000, false);
+        assert_eq!(update.ground_at(4000).snow_mm(), 2.);
+        assert!((update.ground_at(10800).snow_mm() - 1.4).abs() < 1e-6);
     }
 
     #[test]

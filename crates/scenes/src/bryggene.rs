@@ -9,13 +9,14 @@ use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH};
 
 const HORIZON: usize = 126;
 const BACKDROP_HEIGHT: usize = 146;
-const BACKDROP: &[u8; WIDTH * BACKDROP_HEIGHT] = include_bytes!("../assets/bryggene/backdrop.idx");
+const BACKDROP: &[u8; WIDTH * BACKDROP_HEIGHT] =
+    include_bytes!("../../../assets/bryggene/backdrop.idx");
 const BACKDROP_WEATHER: &[u8; WIDTH * BACKDROP_HEIGHT] =
-    include_bytes!("../assets/bryggene/backdrop-weather.idx");
+    include_bytes!("../../../assets/bryggene/backdrop-weather.idx");
 const WATER_STREAKS: &[u8; WIDTH * (HEIGHT - HORIZON)] =
-    include_bytes!("../assets/bryggene/water-streaks.idx");
-const QUAY: &[u8; WIDTH * (HEIGHT - HORIZON)] = include_bytes!("../assets/bryggene/quay.idx");
-const PALETTE: &[u8; 32 * 3] = include_bytes!("../assets/bryggene/palette.rgb");
+    include_bytes!("../../../assets/bryggene/water-streaks.idx");
+const QUAY: &[u8; WIDTH * (HEIGHT - HORIZON)] = include_bytes!("../../../assets/bryggene/quay.idx");
+const PALETTE: &[u8; 32 * 3] = include_bytes!("../../../assets/bryggene/palette.rgb");
 
 const REF_RGBA: [[u8; 4]; 32] = {
     let mut colors = [[255; 4]; 32];
@@ -604,6 +605,7 @@ pub struct Bryggene {
     pixels: [u8; WIDTH * HEIGHT],
     palette: [[u8; 8]; 32],
     look: Option<WeatherLook>,
+    snow: u8,
     sun_elevation: f64,
     hud: Option<Hud>,
     season: Season,
@@ -616,6 +618,7 @@ impl Default for Bryggene {
             pixels: [0; WIDTH * HEIGHT],
             palette: DOUBLED_REF_RGBA,
             look: None,
+            snow: 0,
             sun_elevation: 4.0,
             hud: None,
             season: Season::Plain,
@@ -635,6 +638,7 @@ impl Bryggene {
     }
 
     pub fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
+        self.snow = 0;
         self.sun_elevation = sky.sun_elevation;
         self.backdrop.copy_from_slice(BACKDROP_WEATHER);
         let look = apply_sky_and_palette(
@@ -646,7 +650,7 @@ impl Bryggene {
             conditions,
             &mut self.backdrop[..WIDTH * HORIZON],
             &mut self.palette,
-            self.hud.as_ref().map(|hud| hud.sky_gap),
+            self.hud.as_ref().map(Hud::sky_gap),
         );
         // During Christmas, keep warehouse windows warmly lit even on short winter days.
         if self.season == Season::Christmas {
@@ -878,10 +882,7 @@ impl Bryggene {
             for (i, &(x, y)) in BRIDGE_LIGHTS.iter().enumerate() {
                 self.pixels[y * WIDTH + x] = if (i & 1) == 0 { 8 } else { 7 };
             }
-            let snowy = self.look.as_ref().is_some_and(|l| {
-                l.conditions.frozen || l.conditions.precipitation == Precipitation::Snow
-            });
-            draw_christmas_tree(&mut self.pixels, phase, snowy);
+            draw_christmas_tree(&mut self.pixels, phase, self.snow >= 64);
         }
 
         // 9. Airborne weather effects and HUD on top.
@@ -913,6 +914,17 @@ impl Scene for Bryggene {
 
     fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
         Bryggene::set_weather(self, sky, conditions);
+    }
+
+    fn set_weather_with_ground(
+        &mut self,
+        sky: Sky,
+        conditions: Conditions,
+        ground: crate::GroundState,
+    ) {
+        self.set_weather(sky, conditions);
+        self.snow = ground.coverage();
+        crate::effects::tint_snow(&ANCHORS, &mut self.palette, sky, self.snow);
     }
 
     fn panel_theme(&self) -> PanelTheme {

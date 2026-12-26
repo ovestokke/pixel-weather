@@ -3,19 +3,20 @@
 use std::f64::consts::TAU;
 
 use crate::effects::{
-    FALL, HAZE, LIGHT, PaletteAnchors, apply_sky_and_palette, blend, dot, draw_air_weather, noise,
-    rgb, run, write_rgba, write_rgba_2x,
+    HAZE, LIGHT, PaletteAnchors, apply_sky_and_palette, blend, dot, draw_air_weather, noise, rgb,
+    run, write_rgba, write_rgba_2x,
 };
+use crate::street::{Puddles, Walkers, settled};
 use crate::weather::{Conditions, Precipitation, Sky};
 use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH};
 
 type Canvas = [u8; WIDTH * HEIGHT];
-const SKYLINE: &[u8; WIDTH * 127] = include_bytes!("../assets/munkegata/skyline.idx");
-const CLOUDS: &[u8; WIDTH * 27] = include_bytes!("../assets/munkegata/clouds.idx");
-const SQUARE: &[u8; WIDTH * (HEIGHT - 66)] = include_bytes!("../assets/munkegata/square.idx");
-const MONUMENT: &[u8; 61 * 112] = include_bytes!("../assets/munkegata/monument.idx");
-const POOLS: &[u8; WIDTH * (HEIGHT - 140)] = include_bytes!("../assets/munkegata/pools.idx");
-const PALETTE: &[u8; 32 * 3] = include_bytes!("../assets/munkegata/palette.rgb");
+const SKYLINE: &[u8; WIDTH * 127] = include_bytes!("../../../assets/munkegata/skyline.idx");
+const CLOUDS: &[u8; WIDTH * 27] = include_bytes!("../../../assets/munkegata/clouds.idx");
+const SQUARE: &[u8; WIDTH * (HEIGHT - 66)] = include_bytes!("../../../assets/munkegata/square.idx");
+const MONUMENT: &[u8; 61 * 112] = include_bytes!("../../../assets/munkegata/monument.idx");
+const POOLS: &[u8; WIDTH * (HEIGHT - 140)] = include_bytes!("../../../assets/munkegata/pools.idx");
+const PALETTE: &[u8; 32 * 3] = include_bytes!("../../../assets/munkegata/palette.rgb");
 
 // The approved still uses all 32 inks. In live weather, share greens with
 // copper, reserve 14 for HUD shadows and free the top five weather slots.
@@ -76,6 +77,7 @@ pub struct Munkegata {
     palette: [[u8; 8]; 32],
     conditions: Option<Conditions>,
     lit: bool,
+    snow: u8,
     hud: Option<Hud>,
     season: Season,
 }
@@ -90,6 +92,7 @@ impl Default for Munkegata {
             }),
             conditions: None,
             lit: false,
+            snow: 0,
             hud: None,
             season: Season::Plain,
         };
@@ -114,6 +117,11 @@ impl Munkegata {
     }
 
     pub fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
+        self.set_weather_with_ground(sky, conditions, crate::GroundState::default());
+    }
+
+    fn prepare(&mut self, sky: Sky, conditions: Conditions, cover: u8) {
+        self.snow = cover;
         let skyline = &mut self.backdrop[..SKYLINE.len()];
         let look = apply_sky_and_palette(
             &ANCHORS,
@@ -124,7 +132,7 @@ impl Munkegata {
             conditions,
             skyline,
             &mut self.palette,
-            self.hud.as_ref().map(|h| h.sky_gap),
+            self.hud.as_ref().map(Hud::sky_gap),
         );
         let c = look.conditions;
         self.conditions = Some(c);
@@ -206,7 +214,7 @@ impl Munkegata {
                     ink = if y == 115 || y == 124 { 25 } else { 24 };
                 }
             }
-            if (c.frozen || c.precipitation == Precipitation::Snow) && y >= 114 {
+            if y >= 114 && settled(x, y, self.snow) {
                 ink = match src {
                     30 | 31 => {
                         if self.lit {
@@ -243,8 +251,8 @@ impl Munkegata {
                 }
             }
         }
-        if c.frozen || c.precipitation == Precipitation::Snow {
-            snow_cover(p, if self.lit { 11 } else { LIGHT });
+        if self.snow > 0 {
+            snow_cover(p, if self.lit { 11 } else { LIGHT }, self.snow);
         }
     }
 
@@ -276,13 +284,21 @@ impl Munkegata {
                 chimney_smoke(p, tick, c.wind);
             }
             if c.frozen || wet(c) {
-                reflections(p, c, tick);
+                PUDDLES.draw(p, c, tick);
+                // Snow hides the ice or wet surface, but never the falling flakes.
+                if self.snow > 0 {
+                    for (i, &pool) in POOLS.iter().enumerate() {
+                        if pool != 0 && settled(i % WIDTH, 140 + i / WIDTH, self.snow) {
+                            p[140 * WIDTH + i] = self.backdrop[140 * WIDTH + i];
+                        }
+                    }
+                }
             } else if !self.lit
                 && c.precipitation == Precipitation::None
                 && !c.thunder
                 && c.wind < 12.0
             {
-                pedestrians(p, tick);
+                WALKERS.draw(p, tick);
             }
             draw_air_weather(p, c, phase);
         }
@@ -317,6 +333,15 @@ impl Scene for Munkegata {
         Munkegata::set_weather(self, sky, conditions);
     }
 
+    fn set_weather_with_ground(
+        &mut self,
+        sky: Sky,
+        conditions: Conditions,
+        ground: crate::GroundState,
+    ) {
+        self.prepare(sky, conditions, ground.coverage());
+    }
+
     fn panel_theme(&self) -> PanelTheme {
         Munkegata::panel_theme(self)
     }
@@ -346,118 +371,42 @@ fn reflected_row(x: usize, y: usize) -> usize {
     }
 }
 
-fn reflections(p: &mut Canvas, c: Conditions, tick: usize) {
-    for (i, &water) in POOLS.iter().enumerate() {
-        if water == 0 {
-            continue;
-        }
-        let x = i % WIDTH;
-        let y = 140 + i / WIDTH;
-        let top = i < WIDTH || POOLS[i - WIDTH] == 0;
-        let bottom = POOLS.get(i + WIDTH) != Some(&1);
-        let grain = noise(y * 11 + x / 11);
-        let ink = if c.frozen {
-            // Long, motionless slashes of reflected sky under a frosted rim.
-            if top || (x + 3 * y) % 59 < 2 {
-                LIGHT
-            } else if bottom || grain.is_multiple_of(7) {
-                10
-            } else if (x + 3 * y) % 59 < 9 {
-                3
-            } else {
-                2
-            }
-        } else {
-            let sy = reflected_row(x, y);
-            let wave = (tick / 2 + grain % 24) % 24;
-            let dx = match wave {
-                0..=2 => -1,
-                11..=13 => 1,
-                _ => 0,
-            };
-            let sx = x.saturating_add_signed(dx).min(WIDTH - 1);
-            let sample = p[sy * WIDTH + sx];
-            let reflected = match sample {
-                0..=5 | LIGHT => 11,
-                6 | 7 | 14 => 7,
-                8 | 13 | 20 => 8,
-                9 | 12 | 16 | 18 => 9,
-                21..=23 => 20,
-                24 | 25 => 24,
-                _ => 10,
-            };
-            // Break the four lantern reflections into vertical strings of
-            // gold, widening and brightening around the mirrored glass.
-            let (lamp, center) = match x {
-                0..=60 => (36, 174),
-                61..=144 => (104, 152),
-                145..=204 => (184, 153),
-                _ => (227, 166),
-            };
-            let d = y.abs_diff(center);
-            let shimmer = (tick / 3 + noise(y + lamp)) % 16;
-            if d < 18
-                && sx.abs_diff(lamp) <= usize::from(d < 11) + usize::from(shimmer < 3)
-                && shimmer < 14
-            {
-                if d < 6 && shimmer < 11 { 25 } else { 24 }
-            } else if top && !grain.is_multiple_of(3) {
-                HAZE
-            } else if bottom {
-                8
-            } else {
-                reflected
-            }
-        };
-        p[140 * WIDTH + i] = ink;
-    }
-    if c.frozen {
-        return;
-    }
-    // Rain impacts spread into broken ellipses, clipped to the wet pixels.
-    for n in 0..(30 + (c.intensity * 90.0) as usize) {
-        let t = (tick + n * 7) % 192;
-        let seed = n * 12 + t / 16;
-        let x = 5 + noise(700 + seed) % 246;
-        let y = 2 + noise(3000 + seed) % 46;
-        let at = y * WIDTH + x;
-        if POOLS[at] == 0 {
-            continue;
-        }
-        let age = t % 16;
-        let r = age / 3;
-        // Refract a narrow strip across the expanding ring before painting
-        // the highlights. Always read the adjacent row inside this pool.
-        if r >= 2 {
-            for j in at - r + 1..at + r {
-                if POOLS[j] == 1 && POOLS[j - WIDTH] == 1 {
-                    p[140 * WIDTH + j] = p[139 * WIDTH + j];
-                }
-            }
-        }
-        let mut mark = |j| {
-            if POOLS[j] == 1 {
-                p[140 * WIDTH + j] = if age < 3 {
-                    LIGHT
-                } else if age < 9 {
-                    FALL
-                } else {
-                    10
-                };
-            }
-        };
-        mark(at - r);
-        mark(at + r);
-        if r > 1 {
-            for j in at + 1 - r..at + r - 1 {
-                mark(j + WIDTH);
-            }
-            mark(at - WIDTH);
-        }
-    }
-}
+const PUDDLES: Puddles = Puddles {
+    mask: POOLS,
+    reflected_row,
+    gold: [24, 25],
+    reflect: |sample| match sample {
+        0..=5 | LIGHT => 11,
+        6 | 7 | 14 => 7,
+        8 | 13 | 20 => 8,
+        9 | 12 | 16 | 18 => 9,
+        21..=23 => 20,
+        24 | 25 => 24,
+        _ => 10,
+    },
+    lamp: |x| match x {
+        0..=60 => (36, 174),
+        61..=144 => (104, 152),
+        145..=204 => (184, 153),
+        _ => (227, 166),
+    },
+};
 
-fn snow_cover(p: &mut Canvas, snow: u8) {
+const WALKERS: Walkers = Walkers {
+    coats: [(21, 20), (12, 13), (24, 23)],
+    shadow: 17,
+    skin: 26,
+    // Both paths stay in front of the lowest granite step.
+    paths: |dir, progress| {
+        if dir == 1 {
+            158 + progress / 24
+        } else {
+            183 - progress / 22
+        }
+    },
+};
+
+fn snow_cover(p: &mut Canvas, snow: u8, cover: u8) {
     for (x, y, w) in [
         (0, 72, 42),
         (190, 77, 66),
@@ -491,12 +440,20 @@ fn snow_cover(p: &mut Canvas, snow: u8) {
         (201, 137, 22),
         (239, 145, 17),
     ] {
-        run(p, x, y, w, snow);
+        for col in x..x + w {
+            if settled(col, y, cover) {
+                p[y * WIDTH + col] = snow;
+            }
+        }
     }
     for y in 94..118 {
         for x in 0..WIDTH {
             let i = y * WIDTH + x;
-            if p[i] == 18 && p[i - WIDTH] != 18 && !noise(x / 4 + y).is_multiple_of(3) {
+            if p[i] == 18
+                && p[i - WIDTH] != 18
+                && !noise(x / 4 + y).is_multiple_of(3)
+                && settled(x, y, cover)
+            {
                 p[i] = snow;
             }
         }
@@ -513,99 +470,6 @@ fn chimney_smoke(p: &mut Canvas, tick: usize, wind: f32) {
         run(p, x - width / 2, y, width, HAZE);
         if width > 2 {
             run(p, x, y - 1, width - 1, HAZE);
-        }
-    }
-}
-
-fn pedestrians(p: &mut Canvas, tick: usize) {
-    // Two crossing paths entirely in front of the lowest granite step (152).
-    // Both wrap off canvas. Scale stride, height and contact shadow with depth.
-    for (offset, dir, coat, shade) in [(42, 1, 21, 20), (55, 1, 12, 13), (32, -1, 24, 23)] {
-        let t = ((tick + offset) % 192) as i32;
-        let progress = t * 3 / 2;
-        let x = if dir == 1 {
-            progress - 16
-        } else {
-            271 - progress
-        };
-        let y = if dir == 1 {
-            158 + progress / 24
-        } else {
-            183 - progress / 22
-        };
-        let leg = (y - 117) / 5;
-        let step = if dir == 1 { 6 } else { 8 };
-        let bob = i32::from((t % step - step / 2).abs() < 2);
-        let hip = y - leg + 1 - bob;
-        let neck = hip - leg + 1;
-        run(p, x - 4, y, leg + 6, 17);
-        run(p, x + 2, y + 1, leg, 17);
-        // During the stance half of each cycle subtract exactly the distance
-        // travelled, planting the boot. Bend the free knee on the return.
-        let mut arm = 0;
-        for side in [0, 1] {
-            let gait = (t + side * step) % (2 * step);
-            let reach = step * 3 / 4 - (progress - (t - gait) * 3 / 2);
-            let swing = if gait <= step {
-                reach
-            } else {
-                -reach - step * 3 / 2
-            };
-            let lift = if gait > step {
-                2 - i32::from((gait - step * 3 / 2).abs() > 1)
-            } else {
-                0
-            };
-            let shin = y - hip - lift;
-            let knee = swing / 2 + lift;
-            for j in 0..=shin {
-                let dx = if j * 2 <= shin {
-                    knee * j * 2 / shin
-                } else {
-                    knee + (swing - knee) * (j * 2 - shin) / shin
-                };
-                run(
-                    p,
-                    x - 1 + dir * dx,
-                    hip + j,
-                    2,
-                    if side == 0 { 6 } else { 7 },
-                );
-            }
-            run(p, x + dir * swing - 1 + dir, y - lift, 3, 6);
-            arm = -dir * swing * 2 / 3;
-        }
-        let w = leg / 3;
-        for j in 0..leg {
-            let half = w + i32::from(j > leg - 3) - i32::from(j == 0);
-            run(p, x - half, neck + j, half * 2 + 1, shade);
-            run(p, x - half + 1, neck + j, half * 2 - 1, coat);
-            if j > 0 {
-                run(
-                    p,
-                    x - 1 + arm * j / leg,
-                    neck + j,
-                    2,
-                    if j == leg - 1 { 26 } else { shade },
-                );
-            }
-        }
-        run(p, x - w, neck, 2 * w + 1, if dir == 1 { 24 } else { 21 });
-        for j in 1..=w + 3 {
-            let half = w - i32::from(j == w + 3 || j == 1);
-            run(p, x - half, neck - j, half * 2 + 1, 6);
-            if j <= w + 1 {
-                run(p, x + dir - w / 2, neck - j, w, 26);
-            }
-        }
-        if coat == 12 {
-            run(p, x - w - 1, neck - 4, 2, 6);
-        }
-        if dir == -1 {
-            dot(p, x - 2, neck - 3, 6);
-            dot(p, x - 3, neck - 2, 26);
-            run(p, x - w - 1, neck - w - 2, 2 * w + 2, 21);
-            run(p, x - 2, neck - w - 3, 5, 20);
         }
     }
 }
@@ -664,6 +528,53 @@ mod tests {
     }
 
     #[test]
+    fn deposits_grow_on_the_square_independently_of_air_and_ice() {
+        use crate::GroundState;
+        let mut scene = Munkegata::default();
+        let clear = Conditions {
+            chilly: true,
+            ..Conditions::default()
+        };
+        let snow = Conditions {
+            precipitation: Precipitation::Snow,
+            ..clear
+        };
+        let ice = Conditions {
+            frozen: true,
+            ..clear
+        };
+        let square = 153 * WIDTH..;
+        scene.set_weather(sky(18.), clear);
+        let dry = scene.backdrop[square.clone()].to_vec();
+        for c in [snow, ice] {
+            scene.set_weather_with_ground(sky(18.), c, GroundState::default());
+            assert!(scene.backdrop[square.clone()] == dry);
+        }
+        let mut previous = dry.clone();
+        for mm in [0.5, 1.5, 3., 5.] {
+            let ground = GroundState::new(0, mm);
+            scene.set_weather_with_ground(sky(18.), snow, ground);
+            let covered = scene.backdrop[square.clone()].to_vec();
+            assert!(covered != previous);
+            for ((before, after), bare) in previous.iter().zip(&covered).zip(&dry) {
+                if before != bare {
+                    assert_eq!(after, before);
+                }
+            }
+            scene.set_weather_with_ground(sky(18.), clear, ground);
+            scene.draw(0.);
+            let first = scene.pixels;
+            scene.draw(2.);
+            scene.draw(0.);
+            assert!(scene.pixels == first);
+            assert!(scene.backdrop[square.clone()] == covered);
+            previous = covered;
+        }
+        scene.set_weather_with_ground(sky(18.), clear, GroundState::default());
+        assert!(scene.backdrop[square] == dry);
+    }
+
+    #[test]
     fn rain_mirrors_the_scene_only_inside_pools_and_ice_is_still() {
         let rain = Conditions {
             precipitation: Precipitation::Rain,
@@ -672,9 +583,9 @@ mod tests {
         let mut scene = Munkegata::default();
         scene.set_weather(sky(-18.), rain);
         let mut first = scene.backdrop;
-        reflections(&mut first, rain, 0);
+        PUDDLES.draw(&mut first, rain, 0);
         let mut later = scene.backdrop;
-        reflections(&mut later, rain, 12);
+        PUDDLES.draw(&mut later, rain, 12);
         assert!(first != later);
         for (i, &mask) in POOLS.iter().enumerate() {
             if mask == 0 {
@@ -689,7 +600,7 @@ mod tests {
         let bar = |top| {
             let mut image = [2; WIDTH * HEIGHT];
             image[top * WIDTH..(top + 9) * WIDTH].fill(6);
-            reflections(&mut image, rain, 0);
+            PUDDLES.draw(&mut image, rain, 0);
             (144..164).find(|&y| image[y * WIDTH + 145] == 7).unwrap()
         };
         assert!(bar(70) > bar(94));
@@ -697,8 +608,8 @@ mod tests {
             frozen: true,
             ..rain
         };
-        reflections(&mut first, ice, 0);
-        reflections(&mut later, ice, 12);
+        PUDDLES.draw(&mut first, ice, 0);
+        PUDDLES.draw(&mut later, ice, 12);
         assert!(first == later);
     }
 

@@ -252,8 +252,9 @@ fn send_packet(client: &UnixStream, bytes: &[u8], fd: Option<RawFd>) -> io::Resu
         // SAFETY: the CMSG sizes are calculated for one fd and the aligned
         // buffer remains live until sendmsg completes.
         unsafe {
-            msg.msg_controllen = libc::CMSG_SPACE(width) as _;
-            assert!(msg.msg_controllen as usize <= size_of::<[usize; 4]>());
+            let space = libc::CMSG_SPACE(width);
+            assert!(space as usize <= size_of::<[usize; 4]>());
+            msg.msg_controllen = space as _;
             msg.msg_control = control.as_mut_ptr().cast();
             let hdr = libc::CMSG_FIRSTHDR(&msg);
             assert!(!hdr.is_null());
@@ -478,7 +479,7 @@ fn stream(
         let requested = status.as_ref().and_then(StatusFile::selected);
         if requested != last_request || now >= next_weather_check {
             last_request = requested;
-            let (sky, conditions, selected) = weather.current(requested);
+            let (sky, conditions, ground, selected) = weather.current(requested);
             scene.set_season(local_season(selected.unwrap_or_else(unix_now)));
             let mut hud_changed = false;
             if let Some(label) = &place_label {
@@ -489,9 +490,9 @@ fn stream(
                     hud_changed = true;
                 }
             }
-            let look = Some((conditions, selected));
+            let look = Some((conditions, selected, ground.coverage()));
             if hud_changed || now >= next_sky_update || last_look != look {
-                scene.set_weather(sky, conditions);
+                scene.set_weather_with_ground(sky, conditions, ground);
                 panel_theme = scene.panel_theme();
                 next_sky_update = now + Duration::from_secs(60);
                 last_look = look;

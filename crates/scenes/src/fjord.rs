@@ -9,13 +9,14 @@ use crate::weather::{Conditions, Precipitation, Sky};
 use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH, season};
 
 const HORIZON: usize = 118;
-const SKYLINE: &[u8; WIDTH * HORIZON] = include_bytes!("../assets/fjord/skyline.idx");
-const CLEAR_SKYLINE: &[u8; WIDTH * HORIZON] = include_bytes!("../assets/fjord/skyline-no-sun.idx");
+const SKYLINE: &[u8; WIDTH * HORIZON] = include_bytes!("../../../assets/fjord/skyline.idx");
+const CLEAR_SKYLINE: &[u8; WIDTH * HORIZON] =
+    include_bytes!("../../../assets/fjord/skyline-no-sun.idx");
 const OVERLAYS: [&[u8; WIDTH * (HEIGHT - HORIZON)]; 2] = [
-    include_bytes!("../assets/fjord/overlay-0.idx"),
-    include_bytes!("../assets/fjord/overlay-1.idx"),
+    include_bytes!("../../../assets/fjord/overlay-0.idx"),
+    include_bytes!("../../../assets/fjord/overlay-1.idx"),
 ];
-const PALETTE: &[u8; 27 * 3] = include_bytes!("../assets/fjord/palette.rgb");
+const PALETTE: &[u8; 27 * 3] = include_bytes!("../../../assets/fjord/palette.rgb");
 const RGBA: [[u8; 4]; 27] = {
     let mut colors = [[255; 4]; 27];
     let mut i = 0;
@@ -242,7 +243,7 @@ impl Fjord {
             conditions,
             &mut self.skyline,
             &mut self.palette,
-            self.hud.as_ref().map(|hud| hud.sky_gap),
+            self.hud.as_ref().map(Hud::sky_gap),
         ));
         self.base_amber = self.palette[season::AMBER as usize];
     }
@@ -333,6 +334,17 @@ impl Scene for Fjord {
 
     fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
         Fjord::set_weather(self, sky, conditions);
+    }
+
+    fn set_weather_with_ground(
+        &mut self,
+        sky: Sky,
+        conditions: Conditions,
+        ground: crate::GroundState,
+    ) {
+        self.set_weather(sky, conditions);
+        crate::effects::tint_snow(&ANCHORS, &mut self.palette, sky, ground.coverage());
+        self.base_amber = self.palette[season::AMBER as usize];
     }
 
     fn panel_theme(&self) -> PanelTheme {

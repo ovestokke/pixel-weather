@@ -6,60 +6,60 @@
 use crate::weather::{Conditions, Precipitation, Sky};
 use crate::{DISPLAY_BYTES, DISPLAY_WIDTH, HEIGHT, WIDTH};
 
-pub(crate) const CLOUD: u8 = 27;
-pub(crate) const CLOUD_EDGE: u8 = 28;
-pub(crate) const FALL: u8 = 29;
-pub(crate) const HAZE: u8 = 30;
-pub(crate) const LIGHT: u8 = 31;
+pub const CLOUD: u8 = 27;
+pub const CLOUD_EDGE: u8 = 28;
+pub const FALL: u8 = 29;
+pub const HAZE: u8 = 30;
+pub const LIGHT: u8 = 31;
 
 /// Motif-specific 27-color palette anchors for astronomical lighting and weather.
-pub(crate) struct PaletteAnchors {
-    pub(crate) day_rgba: &'static [[u8; 4]; 27],
-    pub(crate) dawn: &'static [u32; 27],
-    pub(crate) sunset: &'static [u32; 27],
-    pub(crate) blue: &'static [u32; 27],
-    pub(crate) night: &'static [u32; 27],
-    pub(crate) fog_strong: fn(usize) -> bool,
-    pub(crate) frost: fn(usize) -> bool,
-    pub(crate) sun_ink: u8,
-    pub(crate) cloud_a: usize,
-    pub(crate) cloud_b: usize,
-    pub(crate) cloud_edge_a: usize,
+pub struct PaletteAnchors {
+    pub day_rgba: &'static [[u8; 4]; 27],
+    pub dawn: &'static [u32; 27],
+    pub sunset: &'static [u32; 27],
+    pub blue: &'static [u32; 27],
+    pub night: &'static [u32; 27],
+    pub fog_strong: fn(usize) -> bool,
+    pub frost: fn(usize) -> bool,
+    pub sun_ink: u8,
+    pub cloud_a: usize,
+    pub cloud_b: usize,
+    pub cloud_edge_a: usize,
 }
 
 /// Motif-specific water reflection and glint parameters.
-pub(crate) struct WaterSpec {
-    pub(crate) horizon: usize,
-    pub(crate) band_for_depth: fn(usize) -> usize,
-    pub(crate) reflections: &'static [[u8; 27]],
-    pub(crate) glints: &'static [(usize, usize, isize)],
-    pub(crate) sun_glint_pale: u8,
-    pub(crate) sun_glint_bright: u8,
-    pub(crate) moon_glint_pale: u8,
-    pub(crate) moon_glint_bright: u8,
+pub struct WaterSpec {
+    pub horizon: usize,
+    pub band_for_depth: fn(usize) -> usize,
+    pub reflections: &'static [[u8; 27]],
+    pub glints: &'static [(usize, usize, isize)],
+    pub sun_glint_pale: u8,
+    pub sun_glint_bright: u8,
+    pub moon_glint_pale: u8,
+    pub moon_glint_bright: u8,
 }
 
 /// Reusable local animated foreground patch (e.g. bobbing boat, waterfall, chimney smoke).
 #[allow(dead_code)]
-pub(crate) struct SpritePatch<'a> {
-    pub(crate) x: i32,
-    pub(crate) y: i32,
-    pub(crate) width: usize,
-    pub(crate) height: usize,
-    pub(crate) transparent: u8,
-    pub(crate) pixels: &'a [u8],
+pub struct SpritePatch<'a> {
+    pub x: i32,
+    pub y: i32,
+    pub width: usize,
+    pub height: usize,
+    pub transparent: u8,
+    pub pixels: &'a [u8],
 }
 
-pub(crate) struct WeatherLook {
-    pub(crate) conditions: Conditions,
-    pub(crate) glints: Option<(usize, bool)>,
+pub struct WeatherLook {
+    pub conditions: Conditions,
+    pub glints: Option<(usize, bool)>,
 }
 
-pub(crate) fn rgb(color: u32) -> [u8; 3] {
+pub fn rgb(color: u32) -> [u8; 3] {
     [(color >> 16) as u8, (color >> 8) as u8, color as u8]
 }
 
-pub(crate) fn blend(a: [u8; 3], b: [u8; 3], amount: f64) -> [u8; 3] {
+pub fn blend(a: [u8; 3], b: [u8; 3], amount: f64) -> [u8; 3] {
     std::array::from_fn(|i| {
         (f64::from(a[i]) + f64::from(i16::from(b[i]) - i16::from(a[i])) * amount).round() as u8
     })
@@ -67,7 +67,7 @@ pub(crate) fn blend(a: [u8; 3], b: [u8; 3], amount: f64) -> [u8; 3] {
 
 /// Compute palette colors, stars, celestial disc, and clouds for a scene's skyline.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_sky_and_palette(
+pub fn apply_sky_and_palette(
     anchors: &PaletteAnchors,
     clear_skyline: &[u8],
     horizon: usize,
@@ -139,10 +139,6 @@ pub(crate) fn apply_sky_and_palette(
                 if (anchors.fog_strong)(i) { 0.49 } else { 0.23 },
             );
         }
-        // Frost on distant slopes and trees, not a white screen-wide tint.
-        if (c.precipitation == Precipitation::Snow || c.frozen) && (anchors.frost)(i) {
-            color = blend(color, blend(rgb(0x697f99), rgb(0xd0dce1), day), 0.26);
-        }
         *dst = color;
     }
 
@@ -213,7 +209,7 @@ pub(crate) fn apply_sky_and_palette(
     }
 }
 
-pub(crate) fn draw_water_reflection(
+pub fn draw_water_reflection(
     water: &mut [u8],
     reflection_source: &[u8],
     spec: &WaterSpec,
@@ -245,12 +241,7 @@ pub(crate) fn draw_water_reflection(
     }
 }
 
-pub(crate) fn draw_glints(
-    water: &mut [u8],
-    spec: &WaterSpec,
-    phase: f64,
-    glints: Option<(usize, bool)>,
-) {
+pub fn draw_glints(water: &mut [u8], spec: &WaterSpec, phase: f64, glints: Option<(usize, bool)>) {
     let Some((x, moon)) = glints else {
         return;
     };
@@ -283,7 +274,7 @@ pub(crate) fn draw_glints(
     }
 }
 
-pub(crate) fn draw_frozen_surface(
+pub fn draw_frozen_surface(
     water: &mut [u8],
     reflection_source: &[u8],
     spec: &WaterSpec,
@@ -353,7 +344,7 @@ pub(crate) fn draw_frozen_surface(
     }
 }
 
-pub(crate) fn draw_water_weather(
+pub fn draw_water_weather(
     pixels: &mut [u8],
     horizon: usize,
     ripple_ink: u8,
@@ -403,7 +394,7 @@ pub(crate) fn draw_water_weather(
     }
 }
 
-pub(crate) fn draw_air_weather(pixels: &mut [u8], c: Conditions, phase: f64) {
+pub fn draw_air_weather(pixels: &mut [u8], c: Conditions, phase: f64) {
     let step = (phase / std::f64::consts::TAU * 192.0) as usize % 192;
     if c.thunder && (81..=83).contains(&step) {
         // A small distant flash. No full-frame brightness pulse.
@@ -451,7 +442,7 @@ pub(crate) fn draw_air_weather(pixels: &mut [u8], c: Conditions, phase: f64) {
 }
 
 #[allow(dead_code)]
-pub(crate) fn blit_patch(dst: &mut [u8], patch: &SpritePatch<'_>) {
+pub fn blit_patch(dst: &mut [u8], patch: &SpritePatch<'_>) {
     debug_assert_eq!(patch.pixels.len(), patch.width * patch.height);
     for row in 0..patch.height {
         let py = patch.y + row as i32;
@@ -473,7 +464,7 @@ pub(crate) fn blit_patch(dst: &mut [u8], patch: &SpritePatch<'_>) {
     }
 }
 
-pub(crate) fn write_rgba(pixels: &[u8; WIDTH * HEIGHT], palette: &[[u8; 8]; 32], out: &mut [u8]) {
+pub fn write_rgba(pixels: &[u8; WIDTH * HEIGHT], palette: &[[u8; 8]; 32], out: &mut [u8]) {
     assert_eq!(out.len(), WIDTH * HEIGHT * 4);
     for (dst, &ink) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
         let [r, g, b, a, ..] = palette[ink as usize];
@@ -481,11 +472,7 @@ pub(crate) fn write_rgba(pixels: &[u8; WIDTH * HEIGHT], palette: &[[u8; 8]; 32],
     }
 }
 
-pub(crate) fn write_rgba_2x(
-    pixels: &[u8; WIDTH * HEIGHT],
-    palette: &[[u8; 8]; 32],
-    out: &mut [u8],
-) {
+pub fn write_rgba_2x(pixels: &[u8; WIDTH * HEIGHT], palette: &[[u8; 8]; 32], out: &mut [u8]) {
     assert_eq!(out.len(), DISPLAY_BYTES);
     let source = pixels.as_chunks::<WIDTH>().0;
     for (rows, src) in out
@@ -579,13 +566,13 @@ fn draw_clouds(pixels: &mut [u8], horizon: usize, sky_inks: u8, cover: f32) {
     }
 }
 
-pub(crate) fn dot(pixels: &mut [u8], x: i32, y: i32, ink: u8) {
+pub fn dot(pixels: &mut [u8], x: i32, y: i32, ink: u8) {
     if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
         pixels[y as usize * WIDTH + x as usize] = ink;
     }
 }
 
-pub(crate) fn run(pixels: &mut [u8], x: i32, y: i32, len: i32, ink: u8) {
+pub fn run(pixels: &mut [u8], x: i32, y: i32, len: i32, ink: u8) {
     if !(0..HEIGHT as i32).contains(&y) || len <= 0 {
         return;
     }
@@ -595,7 +582,26 @@ pub(crate) fn run(pixels: &mut [u8], x: i32, y: i32, len: i32, ink: u8) {
     pixels[row + a..row + b].fill(ink);
 }
 
-pub(crate) fn noise(i: usize) -> usize {
+/// Tint only the motif's snow-receiving terrain inks, once per fresh palette.
+pub fn tint_snow(anchors: &PaletteAnchors, palette: &mut [[u8; 8]; 32], sky: Sky, cover: u8) {
+    if cover == 0 {
+        return;
+    }
+    let day = ((sky.sun_elevation + 7.) / 18.).clamp(0., 1.);
+    let snow = blend(rgb(0x697f99), rgb(0xd0dce1), day);
+    for (i, ink) in palette[..27].iter_mut().enumerate() {
+        if (anchors.frost)(i) {
+            let [r, g, b] = blend(
+                [ink[0], ink[1], ink[2]],
+                snow,
+                0.40 * f64::from(cover) / 255.,
+            );
+            *ink = [r, g, b, 255, r, g, b, 255];
+        }
+    }
+}
+
+pub fn noise(i: usize) -> usize {
     let mut v = (i as u32).wrapping_add(0x9e3779b9);
     v = (v ^ (v >> 16)).wrapping_mul(0x7feb352d);
     v = (v ^ (v >> 15)).wrapping_mul(0x846ca68b);

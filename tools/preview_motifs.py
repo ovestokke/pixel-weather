@@ -104,7 +104,7 @@ def build_motif(motif):
 def write_index(motifs):
     cards = []
     for motif in motifs:
-        title = motif.capitalize()
+        title = motif.replace('_', ' ').title()
         gifs = '\n'.join(
             f'<figure><img src="{motif}/{motif}-{m}.gif" width="512" height="380" alt="{title} {m}">'
             f'<figcaption>{title} · {m} (2× loop)</figcaption></figure>'
@@ -134,7 +134,7 @@ def write_index(motifs):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('motifs', nargs='*', default=['fjord', 'tjern', 'bryggene', 'munkegata'])
+    parser.add_argument('motifs', nargs='*', default=['fjord', 'tjern', 'bryggene', 'munkegata', 'new_york'])
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     for m in args.motifs:

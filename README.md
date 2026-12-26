@@ -2,13 +2,13 @@
 
 Rust pixel-art weather engine for [Noctalia](https://noctalia.dev/) on Linux (`x86_64` and `aarch64`).
 
-It renders four 256×190 Norwegian scenes scaled 2× (512×380) with astronomical lighting and optional [MET Norway](https://www.met.no/) forecasts: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), Tjern (forest tarn with ducks during the day), and Munkegata (looking south from Torvet in Trondheim). At −4 °C or below, water scenes freeze over with skaters on Nidelva and a roe deer on the tarn. From 20 December to 4 January, seasonal lighting is enabled.
+It renders five 256×190 pixel-art scenes scaled 2× (512×380) with astronomical lighting and optional [MET Norway](https://www.met.no/) forecasts: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), Tjern (forest tarn with ducks during the day), Munkegata (looking south from Torvet in Trondheim), and New York (a brick Manhattan side street framing the Empire State Building). At −4 °C or below, water scenes freeze over with skaters on Nidelva and a roe deer on the tarn. From 20 December to 4 January, seasonal lighting is enabled.
 
-| Fjord | Bryggene | Tjern | Munkegata |
-| --- | --- | --- | --- |
-| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) | ![Lamplight reflected in puddles on Torvet](previews/munkegata.gif) |
+| Fjord | Bryggene | Tjern | Munkegata | New York |
+| --- | --- | --- | --- | --- |
+| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) | ![Lamplight reflected in puddles on Torvet](previews/munkegata.gif) | ![Rainy night in Manhattan](previews/new_york.gif) |
 
-Munkegata requires version 0.4.0 or later of both the engine and the Noctalia plugin.
+Munkegata requires version 0.4.0 or later of both the engine and the Noctalia plugin. New York is a free engine scene; it is not yet in the production Noctalia menu.
 
 ## Install in Noctalia
 
@@ -78,10 +78,50 @@ sh tools/build_linux_release.sh x86_64 target/release-musl-x86_64
 
 See [`docs/motifs.md`](docs/motifs.md) for the pixel-art brief and palette rules.
 
+## Embed the renderer
+
+For an app whose Cargo manifest sits next to the `pixel-weather` checkout in a sibling project, use:
+
+```toml
+[dependencies]
+pixel-weather-scenes = { path = "../pixel-weather/crates/scenes" }
+```
+
+`pixel_weather_scenes::registry()` returns the free scenes in display order. Each entry has a stable ID, display name, optional viewpoint, a factory and a native RGBA preview. See the [render loop example](crates/scenes/src/lib.rs). The app supplies the forecast and location; neither library contacts MET. Reuse the scene and frame buffer and scale with nearest-neighbour sampling.
+
+A separate artwork library can depend on `pixel-weather-core` alone and register `SceneDescriptor` values in the app's registry. Use the same checkout or Git revision for both crates so they share one `Scene` trait. Keep platform bindings and purchase checks in the app.
+
+To cross-compile the Rust libraries without an Android SDK or NDK:
+
+```sh
+rustup target add aarch64-linux-android
+cargo build --locked --release --target aarch64-linux-android -p pixel-weather-scenes
+```
+
+This builds Rust libraries, not a JNI shared library or APK.
+
+### Snow on the ground
+
+Keep one `GroundState` checkpoint per location. `snow_mm()` is the **water equivalent**, not snow depth. Supply `GroundInterval` values in chronological order, with UTC seconds, temperature in °C, precipitation type and a rate in mm/h. For a six-hour total, divide by six. `Conditions::intensity` is only for animation.
+
+```rust
+let ground = base.at(selected_unix, intervals.iter().copied()).unwrap();
+scene.set_weather_with_ground(sky, conditions, ground);
+```
+
+Use the same `base` for every preview, including a return to the current hour. `at` returns `None` before the checkpoint; use an older checkpoint for those times. Persist only elapsed weather, never a preview. Restore with `GroundState::new(saved.at_unix(), saved.snow_mm())`. Gaps hold the last value. See the [tested replay example](crates/core/src/ground.rs).
+
+This is a visual estimate, not a snow-depth observation. At −3 °C, 1 mm/h of snow produces continuous cover after five hours. More snow delays the thaw. Dry cold preserves deposits but never adds snow. Warmth and rain reduce the stored amount. `set_weather` without history assumes bare ground. `Conditions::frozen` controls ice independently.
+
+The Linux adapter saves a checkpoint in the per-location MET cache and uses hourly rates for the forecast picker. It starts bare without usable history and does not extrapolate a single hourly rate across missing hours. Munkegata and New York show growing patches; the other motifs tint selected terrain colors. To preview a clear day after snow, run `target/release/examples/dump_motif_weather munkegata clear 1 --snow-mm 4` (raw RGBA8 on stdout).
+
 ## Repository layout
 
-- `src/` — Rust renderer, astronomical lighting, weather effects, MET client, and Linux pixel-stream adapter.
-- `assets/<motif>/` — embedded indexed layers and palettes for `fjord`, `bryggene`, `tjern`, and `munkegata`.
+- `crates/core/` — scene API, registry, lighting, weather effects, HUD and panel colors.
+- `crates/scenes/` — free scenes, catalog and rendering tests.
+- `crates/linux/` — Noctalia pixel-stream executable and MET client.
+- `src/lib.rs` — compatibility exports for the original `pixel_weather` crate.
+- `assets/<motif>/` — embedded indexed layers and palettes for `fjord`, `bryggene`, `tjern`, `munkegata`, and `new_york`.
 - `previews/` — animated GIF and static PNG previews of the motifs.
 - `tools/` — private-socket stream test (`check_stream.py`), static release builder, and license notice collector.
 

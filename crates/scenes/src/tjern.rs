@@ -9,10 +9,11 @@ use crate::weather::{Conditions, Precipitation, Sky};
 use crate::{HEIGHT, Hud, PanelTheme, Scene, Season, WIDTH};
 
 const HORIZON: usize = 123;
-const SKYLINE: &[u8; WIDTH * HORIZON] = include_bytes!("../assets/tjern/skyline.idx");
-const CLEAR_SKYLINE: &[u8; WIDTH * HORIZON] = include_bytes!("../assets/tjern/skyline-no-moon.idx");
-const FOREGROUND: &[u8; WIDTH * HEIGHT] = include_bytes!("../assets/tjern/foreground.idx");
-const PALETTE: &[u8; 27 * 3] = include_bytes!("../assets/tjern/palette.rgb");
+const SKYLINE: &[u8; WIDTH * HORIZON] = include_bytes!("../../../assets/tjern/skyline.idx");
+const CLEAR_SKYLINE: &[u8; WIDTH * HORIZON] =
+    include_bytes!("../../../assets/tjern/skyline-no-moon.idx");
+const FOREGROUND: &[u8; WIDTH * HEIGHT] = include_bytes!("../../../assets/tjern/foreground.idx");
+const PALETTE: &[u8; 27 * 3] = include_bytes!("../../../assets/tjern/palette.rgb");
 const AMBER: u8 = 23; // Unused in Tjern artwork; reserved for optional Christmas lights.
 
 const REF_RGBA: [[u8; 4]; 27] = {
@@ -435,7 +436,7 @@ impl Tjern {
             conditions,
             &mut self.skyline,
             &mut self.palette,
-            self.hud.as_ref().map(|hud| hud.sky_gap),
+            self.hud.as_ref().map(Hud::sky_gap),
         ));
         self.base_amber = self.palette[AMBER as usize];
     }
@@ -560,6 +561,17 @@ impl Scene for Tjern {
 
     fn set_weather(&mut self, sky: Sky, conditions: Conditions) {
         Tjern::set_weather(self, sky, conditions);
+    }
+
+    fn set_weather_with_ground(
+        &mut self,
+        sky: Sky,
+        conditions: Conditions,
+        ground: crate::GroundState,
+    ) {
+        self.set_weather(sky, conditions);
+        crate::effects::tint_snow(&ANCHORS, &mut self.palette, sky, ground.coverage());
+        self.base_amber = self.palette[AMBER as usize];
     }
 
     fn panel_theme(&self) -> PanelTheme {
