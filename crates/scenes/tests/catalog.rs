@@ -4,7 +4,7 @@ use pixel_weather_scenes::{DISPLAY_BYTES, FRAME_BYTES, MotifKind, Scene, registr
 fn free_catalog_matches_legacy_lookup_and_previews() {
     let scenes = registry();
     let ids: Vec<_> = scenes.entries().iter().map(|entry| entry.id).collect();
-    assert_eq!(ids, ["fjord", "bryggene", "tjern", "munkegata"]);
+    assert_eq!(ids, ["fjord", "bryggene", "tjern", "munkegata", "new_york"]);
     assert!(MotifKind::parse("unknown").is_none());
     assert!(scenes.get("unknown").is_none());
     let mut preview = vec![0; FRAME_BYTES];

@@ -20,6 +20,7 @@ use weather::{Conditions, Sky};
 mod bryggene;
 mod fjord;
 mod munkegata;
+mod new_york;
 mod season;
 mod street;
 mod tjern;
@@ -118,6 +119,10 @@ free_scenes! {
     bryggene => Bryggene, "bryggene", "Bryggene", Some((63.4268, 10.4017)), trondheim(80);
     tjern => Tjern, "tjern", "Tjern", Some((63.13, 10.87)), selbu();
     munkegata => Munkegata, "munkegata", "Munkegata", Some((63.4305, 10.3951)), trondheim(100);
+    new_york => NewYork, "new_york", "New York", Some((40.7450, -73.9870)), SceneGeo {
+        country: Some("US"), region: Some("US-NY"), region_name: Some("New York"),
+        city: Some("New York"), radius_km: 80.0, priority: 100, ..Default::default()
+    };
 }
 
 impl Scene for Motif {
