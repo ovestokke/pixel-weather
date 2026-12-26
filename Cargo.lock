@@ -167,18 +167,18 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pixel-weather"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "pixel-weather-scenes",
 ]
 
 [[package]]
 name = "pixel-weather-core"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "pixel-weather-linux"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "httpdate",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "pixel-weather-scenes"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "pixel-weather-core",
 ]
