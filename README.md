@@ -48,16 +48,20 @@ Signed `v*` tags trigger [`.github/workflows/release.yml`](.github/workflows/rel
 ## CLI and protocol
 
 ```sh
-pixel-weather SOCKET_PATH MOTIF [--lat LAT --lon LON] [--status] \
-  [--place-label LABEL] [--hud-locale en|nb] [--temp-unit c|k] \
+pixel-weather SOCKET_PATH MOTIF|auto [--lat LAT --lon LON] \
+  [--country CODE] [--region CODE|NAME] [--city NAME] \
+  [--status] [--place-label LABEL] [--hud-locale en|nb] [--temp-unit c|k] \
   [--offline | --fixture | --met-user-agent UA]
+pixel-weather --capabilities
 ```
 
-- `MOTIF` is `fjord`, `bryggene`, `tjern`, or `munkegata`.
-- `--lat` and `--lon` must be given together.
+- `MOTIF` is `fjord`, `bryggene`, `tjern`, `munkegata`, `new_york`, or `auto` (selects a released scene via `SceneRegistry::select` without geocoding or network lookups; defaults to `tjern` when no location matches or no coordinates are given).
+- `pixel-weather --capabilities` prints a JSON capability object (`version`, `auto_scene`, `scenes`) and exits `0` without opening a socket or touching MET/cache.
+- `--lat` and `--lon` must be given together and always control weather, solar/lunar lighting, and status coordinates (never replaced by a scene's viewpoint). There is no hardcoded default location: when omitted, the scene renders its reference artwork, status `latitude`/`longitude` are `null`, and MET is not queried until the client supplies coordinates.
+- `--country`, `--region`, and `--city` are optional explicit place metadata for `auto`. `--place-label` is strictly HUD-only and never used for scene selection. Without `--country`, coordinates outside a scene's local radius fall back to `tjern`.
 - `--temp-unit` accepts `c` (Celsius, default) or `k` (Kelvin). Fahrenheit is rejected.
 - The Linux adapter serves a private `0600` `AF_UNIX` `SOCK_SEQPACKET` socket with a sealed (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`) RGBA8 shared buffer at 512×380, one frame per client request. It exits and cleans up its socket files on disconnect, `SIGTERM`, or `SIGINT`.
-- With `--status`, the engine writes `SOCKET_PATH.json` (current weather, 25 hourly points, 7-day samples, and active panel theme) and reads atomically written `SOCKET_PATH.hour` (`<unix-timestamp>` or `now`) to preview hours without restarting.
+- With `--status`, the engine writes `SOCKET_PATH.json` (version 1: active `scene_id`, current weather, 25 hourly points, 7-day samples, and active panel theme) and reads atomically written `SOCKET_PATH.hour` (`<unix-timestamp>` or `now`) to preview hours without restarting.
 - MET Locationforecast 2.0 (`compact`) responses are preloaded from `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`) before the first frame. `--offline` and `--fixture` never touch the network.
 
 ## Build and test from source

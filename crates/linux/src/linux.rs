@@ -13,8 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use pixel_weather::{
-    DISPLAY_BYTES, DISPLAY_HEIGHT, DISPLAY_WIDTH, Hud, LOOP_SECONDS, Motif, PanelTheme, Scene,
-    Season,
+    DISPLAY_BYTES, DISPLAY_HEIGHT, DISPLAY_WIDTH, Hud, LOOP_SECONDS, PanelTheme, Scene, Season,
 };
 
 use crate::met::{Update, Weather, unix_now};
@@ -104,7 +103,12 @@ impl Drop for BoundPath<'_> {
     }
 }
 
-pub fn serve(path: &Path, motif: Motif, options: Options) -> io::Result<()> {
+pub fn serve(
+    path: &Path,
+    scene_id: &'static str,
+    scene: Box<dyn Scene + Send>,
+    options: Options,
+) -> io::Result<()> {
     install_signal_handlers();
     let name = path.as_os_str().as_bytes();
     // SAFETY: sockaddr_un is a plain C struct; zero fills its path with NULs.
@@ -151,7 +155,7 @@ pub fn serve(path: &Path, motif: Motif, options: Options) -> io::Result<()> {
     }
     let status = options.status.then(|| StatusFile::new(path));
     let result = match accept_one(&server) {
-        Ok(Some(client)) => stream(client, motif, options, status),
+        Ok(Some(client)) => stream(client, scene_id, scene, options, status),
         Ok(None) => Ok(()),
         Err(err) => Err(err),
     };
@@ -359,6 +363,7 @@ impl StatusFile {
     fn publish(
         &mut self,
         weather: &Weather,
+        scene_id: &'static str,
         selection: Option<i64>,
         theme: PanelTheme,
     ) -> io::Result<()> {
@@ -380,7 +385,7 @@ impl StatusFile {
             .mode(0o600)
             .open(&tmp)?;
         let result = (|| {
-            let bytes = serde_json::to_vec(&weather.status(selection, theme))?;
+            let bytes = serde_json::to_vec(&weather.status(scene_id, selection, theme))?;
             file.write_all(&bytes)?;
             std::fs::rename(&tmp, &self.path)
         })();
@@ -420,7 +425,8 @@ fn local_season(unix_seconds: i64) -> Season {
 
 fn stream(
     mut client: UnixStream,
-    mut scene: Motif,
+    scene_id: &'static str,
+    mut scene: Box<dyn Scene + Send>,
     mut options: Options,
     mut status: Option<StatusFile>,
 ) -> io::Result<()> {
@@ -490,15 +496,17 @@ fn stream(
                     hud_changed = true;
                 }
             }
-            let look = Some((conditions, selected, ground.coverage()));
-            if hud_changed || now >= next_sky_update || last_look != look {
-                scene.set_weather_with_ground(sky, conditions, ground);
-                panel_theme = scene.panel_theme();
-                next_sky_update = now + Duration::from_secs(60);
-                last_look = look;
+            if let Some(sky) = sky {
+                let look = Some((conditions, selected, ground.coverage()));
+                if hud_changed || now >= next_sky_update || last_look != look {
+                    scene.set_weather_with_ground(sky, conditions, ground);
+                    panel_theme = scene.panel_theme();
+                    next_sky_update = now + Duration::from_secs(60);
+                    last_look = look;
+                }
             }
             if let Some(status) = &mut status {
-                status.publish(&weather, selected, panel_theme)?;
+                status.publish(&weather, scene_id, selected, panel_theme)?;
             }
             next_weather_check = now + poll_period;
         }

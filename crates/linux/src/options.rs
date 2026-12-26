@@ -2,7 +2,7 @@ use std::env;
 use std::ffi::OsString;
 use std::io;
 
-use pixel_weather::{HudLocale, TempUnit};
+use pixel_weather::{HudLocale, ScenePlace, TempUnit};
 
 pub(crate) enum Mode {
     Offline,
@@ -11,7 +11,10 @@ pub(crate) enum Mode {
 }
 
 pub(crate) struct Options {
-    pub(crate) location: (f64, f64),
+    pub(crate) location: Option<(f64, f64)>,
+    pub(crate) country: Option<String>,
+    pub(crate) region: Option<String>,
+    pub(crate) city: Option<String>,
     pub(crate) mode: Mode,
     pub(crate) status: bool,
     pub(crate) place_label: Option<String>,
@@ -20,8 +23,18 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> io::Result<Self> {
+    pub(crate) fn parse(args: impl Iterator<Item = OsString>) -> io::Result<Self> {
+        Self::parse_with_env(args, optional_env)
+    }
+
+    pub(crate) fn parse_with_env(
+        mut args: impl Iterator<Item = OsString>,
+        mut get_env: impl FnMut(&str) -> io::Result<Option<String>>,
+    ) -> io::Result<Self> {
         let mut coords = [None, None];
+        let mut country = None;
+        let mut region = None;
+        let mut city = None;
         let mut mode = None;
         let mut status = false;
         let mut place_label = None;
@@ -36,14 +49,11 @@ impl Options {
                     }
                     coords[i] = Some(value(&mut args, &flag)?);
                 }
+                Some("--country") => set_text(&mut country, &mut args, &flag)?,
+                Some("--region") => set_text(&mut region, &mut args, &flag)?,
+                Some("--city") => set_text(&mut city, &mut args, &flag)?,
                 Some("--status") => status = true,
-                Some("--place-label") => {
-                    let label = value(&mut args, &flag)?;
-                    if place_label.is_some() || label.trim().is_empty() {
-                        return Err(invalid("--place-label requires one non-empty label"));
-                    }
-                    place_label = Some(label);
-                }
+                Some("--place-label") => set_text(&mut place_label, &mut args, &flag)?,
                 Some("--hud-locale") => {
                     let locale = match value(&mut args, &flag)?.as_str() {
                         "nb" => HudLocale::Norwegian,
@@ -94,25 +104,25 @@ impl Options {
         if lat.is_some() != lon.is_some() {
             return Err(invalid("specify both --lat and --lon together"));
         }
-        let (lat, lon) = match (lat, lon) {
-            (Some(lat), Some(lon)) => (
+        let location = match (lat, lon) {
+            (Some(lat), Some(lon)) => Some((
                 coordinate(lat, "--lat", 90.0)?,
                 coordinate(lon, "--lon", 180.0)?,
-            ),
+            )),
             (None, None) => {
-                let env_lat = optional_env("PIXEL_WEATHER_LAT")?;
-                let env_lon = optional_env("PIXEL_WEATHER_LON")?;
+                let env_lat = get_env("PIXEL_WEATHER_LAT")?;
+                let env_lon = get_env("PIXEL_WEATHER_LON")?;
                 if env_lat.is_some() != env_lon.is_some() {
                     return Err(invalid(
                         "set both PIXEL_WEATHER_LAT and PIXEL_WEATHER_LON together",
                     ));
                 }
                 match (env_lat, env_lon) {
-                    (Some(lat), Some(lon)) => (
+                    (Some(lat), Some(lon)) => Some((
                         coordinate(lat, "PIXEL_WEATHER_LAT", 90.0)?,
                         coordinate(lon, "PIXEL_WEATHER_LON", 180.0)?,
-                    ),
-                    (None, None) => (63.4305, 10.3951),
+                    )),
+                    (None, None) => None,
                     _ => unreachable!(),
                 }
             }
@@ -120,13 +130,16 @@ impl Options {
         };
         let mode = match mode {
             Some(mode) => mode, // In particular, --offline and --fixture ignore any inherited UA.
-            None => match optional_env("PIXEL_WEATHER_MET_USER_AGENT")? {
+            None => match get_env("PIXEL_WEATHER_MET_USER_AGENT")? {
                 Some(ua) if !ua.trim().is_empty() => met_mode(ua)?,
                 _ => Mode::Offline,
             },
         };
         Ok(Self {
-            location: (lat, lon),
+            location,
+            country,
+            region,
+            city,
             mode,
             status,
             place_label,
@@ -134,10 +147,37 @@ impl Options {
             temp_unit: temp_unit.unwrap_or_default(),
         })
     }
+
+    /// Place metadata for automatic scene selection. Never reads `--place-label`
+    /// and never invents a default location when none was supplied.
+    pub(crate) fn scene_place(&self) -> ScenePlace<'_> {
+        ScenePlace {
+            country: self.country.as_deref(),
+            region: self.region.as_deref(),
+            city: self.city.as_deref(),
+            location: self.location,
+        }
+    }
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+fn set_text(
+    slot: &mut Option<String>,
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &OsString,
+) -> io::Result<()> {
+    let text = value(args, flag)?;
+    if slot.is_some() || text.trim().is_empty() {
+        return Err(invalid(format!(
+            "{} requires one non-empty value",
+            flag.to_string_lossy()
+        )));
+    }
+    *slot = Some(text);
+    Ok(())
 }
 
 fn value(args: &mut impl Iterator<Item = OsString>, key: &OsString) -> io::Result<String> {
@@ -220,7 +260,8 @@ mod tests {
 
     #[test]
     fn bounds_truncation_and_mode_are_checked_before_bind() {
-        let parse = |args: &[&str]| Options::parse(args.iter().map(OsString::from));
+        let parse =
+            |args: &[&str]| Options::parse_with_env(args.iter().map(OsString::from), |_| Ok(None));
         let options = parse(&[
             "--lat",
             "63.430599",
@@ -232,7 +273,7 @@ mod tests {
             "en",
         ])
         .unwrap();
-        assert_eq!(options.location, (63.4305, -10.3951));
+        assert_eq!(options.location, Some((63.4305, -10.3951)));
         assert!(options.status && matches!(options.mode, Mode::Fixture));
         assert_eq!(options.hud_locale, HudLocale::English);
         assert!(parse(&["--lat", "90.01", "--lon", "10.0"]).is_err());
@@ -278,5 +319,52 @@ mod tests {
         assert!(err.contains("Fahrenheit is forbidden"));
         assert!(parse(&["--temp-unit", "fahrenheit"]).is_err());
         assert!(parse(&["--temp-unit", "c", "--temp-unit", "k"]).is_err());
+    }
+
+    #[test]
+    fn place_options_and_optional_location_have_no_hardcoded_city() {
+        let parse =
+            |args: &[&str]| Options::parse_with_env(args.iter().map(OsString::from), |_| Ok(None));
+
+        assert_eq!(parse(&[]).unwrap().location, None);
+        let from_env = Options::parse_with_env(std::iter::empty(), |key| match key {
+            "PIXEL_WEATHER_LAT" => Ok(Some("37.5665".into())),
+            "PIXEL_WEATHER_LON" => Ok(Some("126.9780".into())),
+            _ => Ok(None),
+        })
+        .unwrap();
+        assert_eq!(from_env.scene_place().location, Some((37.5665, 126.978)));
+
+        let explicit = parse(&[
+            "--lat", "59.9139", "--lon", "10.7522", "--country", "NO", "--region", "NO-03",
+            "--city", "Oslo", "--place-label", "Trondheim",
+        ])
+        .unwrap();
+        let place = explicit.scene_place();
+        assert_eq!(
+            (place.location, place.country, place.region, place.city),
+            (Some((59.9139, 10.7522)), Some("NO"), Some("NO-03"), Some("Oslo"))
+        );
+
+        let hud_only = parse(&[
+            "--lat", "37.5665", "--lon", "126.9780", "--place-label", "Oslo, Norway",
+        ])
+        .unwrap();
+        let place = hud_only.scene_place();
+        assert_eq!(
+            (place.location, place.country, place.region, place.city),
+            (Some((37.5665, 126.978)), None, None, None)
+        );
+
+        for bad in [
+            &["--country", "   "][..],
+            &["--country", "NO", "--country", "SE"],
+            &["--region", ""],
+            &["--region", "NO-50", "--region", "NO-03"],
+            &["--city", " "],
+            &["--city", "Oslo", "--city", "Selbu"],
+        ] {
+            assert!(parse(bad).is_err());
+        }
     }
 }

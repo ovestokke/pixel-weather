@@ -144,10 +144,11 @@ impl Update {
 #[derive(Serialize)]
 pub(crate) struct Status<'a> {
     version: u8,
+    scene_id: &'static str,
     source: &'static str,
     state: State,
-    latitude: f64,
-    longitude: f64,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
     weather: Option<&'a Observation>,
     hourly: Vec<&'a Observation>,
     daily_samples: &'a [DailySample],
@@ -157,7 +158,7 @@ pub(crate) struct Status<'a> {
 }
 
 pub(crate) struct Weather {
-    location: (f64, f64),
+    location: Option<(f64, f64)>,
     source: &'static str,
     current: Update,
     request_stop: Option<mpsc::Sender<()>>,
@@ -172,6 +173,7 @@ impl Weather {
         let (source, current) = match &options.mode {
             Mode::Offline => ("offline", Update::empty(State::Disabled)),
             Mode::Fixture => ("fixture", fixture(unix_now(), location)),
+            Mode::Met(_) if location.is_none() => ("met", Update::empty(State::Unavailable)),
             Mode::Met(_) => ("met", Update::empty(State::Loading)),
         };
         let mut weather = Self {
@@ -182,7 +184,7 @@ impl Weather {
             updates: None,
             write_guard: None,
         };
-        if let Mode::Met(user_agent) = options.mode {
+        if let (Mode::Met(user_agent), Some((lat, lon))) = (options.mode, location) {
             let home = env::var_os("XDG_CACHE_HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
@@ -190,7 +192,6 @@ impl Weather {
                 .ok_or_else(|| {
                     io::Error::other("Set XDG_CACHE_HOME or HOME to enable the MET cache")
                 })?;
-            let (lat, lon) = location;
             let dir = home.join("pixel-weather");
             let key = format!("forecast-{lat:.4}-{lon:.4}");
             let url = format!("{ENDPOINT}?lat={lat:.4}&lon={lon:.4}");
@@ -256,13 +257,12 @@ impl Weather {
     pub(crate) fn current(
         &mut self,
         requested: Option<i64>,
-    ) -> (Sky, Conditions, GroundState, Option<i64>) {
+    ) -> (Option<Sky>, Conditions, GroundState, Option<i64>) {
         if let Some(rx) = &self.updates {
             for update in rx.try_iter() {
                 self.current = update;
             }
         }
-        let (lat, lon) = self.location;
         let selected = self.current.selected(requested);
         let at = selected.map(|p| p.observation.forecast_at_unix);
         let conditions = selected
@@ -270,7 +270,8 @@ impl Weather {
             .map_or_else(Conditions::default, |p| p.conditions);
         let instant = at.unwrap_or_else(unix_now);
         (
-            Sky::at(instant as f64, lat, lon),
+            self.location
+                .map(|(lat, lon)| Sky::at(instant as f64, lat, lon)),
             conditions,
             self.current.ground_at(instant),
             at,
@@ -294,14 +295,19 @@ impl Weather {
         &self.current
     }
 
-    pub(crate) fn status(&self, selected_at_unix: Option<i64>, theme: PanelTheme) -> Status<'_> {
-        let (latitude, longitude) = self.location;
+    pub(crate) fn status(
+        &self,
+        scene_id: &'static str,
+        selected_at_unix: Option<i64>,
+        theme: PanelTheme,
+    ) -> Status<'_> {
         Status {
             version: 1,
+            scene_id,
             source: self.source,
             state: self.current.state,
-            latitude,
-            longitude,
+            latitude: self.location.map(|(lat, _)| lat),
+            longitude: self.location.map(|(_, lon)| lon),
             weather: self.current.current.as_ref().map(|p| &p.observation),
             hourly: self.current.hourly.iter().map(|p| &p.observation).collect(),
             daily_samples: &self.current.daily_samples,
@@ -333,17 +339,19 @@ fn theme_json(t: PanelTheme) -> serde_json::Value {
     })
 }
 
-fn fixture(now: i64, location: (f64, f64)) -> Update {
+fn fixture(now: i64, location: Option<(f64, f64)>) -> Update {
     let start = now.div_euclid(3600) * 3600;
     // Leave one clear hour near sunset so the test panel can show the warm palette.
-    let sunset = (2..=24)
-        .filter_map(|i| {
-            let sky = Sky::at((start + i as i64 * 3600) as f64, location.0, location.1);
-            (sky.sun_hour_angle > 0.0 && (-3.0..=8.0).contains(&sky.sun_elevation))
-                .then_some((i, (sky.sun_elevation - 1.5).abs()))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i);
+    let sunset = location.map_or(Some(12), |(lat, lon)| {
+        (2..=24)
+            .filter_map(|i| {
+                let sky = Sky::at((start + i as i64 * 3600) as f64, lat, lon);
+                (sky.sun_hour_angle > 0.0 && (-3.0..=8.0).contains(&sky.sun_elevation))
+                    .then_some((i, (sky.sun_elevation - 1.5).abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    });
     let temps = [
         4, 4, 3, 3, 4, 5, 6, 7, 8, 8, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 0, -1, -1, 0, 1,
     ];
@@ -1163,5 +1171,73 @@ mod tests {
         let snap = far_future.snapshot(now, true);
         assert!(snap.state == State::Unavailable);
         assert!(snap.current.is_none() && snap.hourly.is_empty() && snap.daily_samples.is_empty());
+    }
+
+    #[test]
+    fn weather_sky_and_status_use_forecast_coordinates_not_scene_viewpoint() {
+        use std::ffi::OsString;
+
+        let options = Options::parse_with_env(
+            ["--lat", "37.5665", "--lon", "126.9780", "--fixture"]
+                .into_iter()
+                .map(OsString::from),
+            |_| Ok(None),
+        )
+        .unwrap();
+        let registry = pixel_weather::registry();
+        let selected = registry.select(options.scene_place()).unwrap();
+        assert_eq!(selected.id, "tjern");
+        let viewpoint = selected.location.unwrap();
+        assert_ne!(Some(viewpoint), options.location);
+
+        let mut weather = Weather::start(options).unwrap();
+        let ts = weather.snapshot().hourly[0].observation.forecast_at_unix;
+        let (sky, _, _, at) = weather.current(Some(ts));
+        let sky = sky.expect("sky must be computed when location is set");
+        assert_eq!(at, Some(ts));
+
+        let expected = Sky::at(ts as f64, 37.5665, 126.978);
+        let from_viewpoint = Sky::at(ts as f64, viewpoint.0, viewpoint.1);
+        assert_eq!(sky.sun_elevation, expected.sun_elevation);
+        assert_eq!(sky.sun_hour_angle, expected.sun_hour_angle);
+        assert_eq!(sky.moon_elevation, expected.moon_elevation);
+        assert!(
+            (sky.sun_elevation - from_viewpoint.sun_elevation).abs() > 1.0
+                || (sky.sun_hour_angle - from_viewpoint.sun_hour_angle).abs() > 1.0,
+            "Seoul and Selbu must not share identical sky geometry"
+        );
+
+        let theme = (selected.create)().panel_theme();
+        let json = serde_json::to_value(weather.status(selected.id, at, theme)).unwrap();
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["scene_id"], "tjern");
+        assert_eq!(json["latitude"], 37.5665);
+        assert_eq!(json["longitude"], 126.978);
+        assert_eq!(json["source"], "fixture");
+        assert_eq!(json["state"], "fixture");
+
+        // Without coordinates, MET mode does not spawn a worker or invent a location.
+        let no_loc = Options::parse_with_env(
+            [
+                "--met-user-agent",
+                "PixelWeather/0.5.0 (https://github.com/ovestokke/pixel-weather)",
+            ]
+            .into_iter()
+            .map(OsString::from),
+            |_| Ok(None),
+        )
+        .unwrap();
+        let mut weather_no_loc = Weather::start(no_loc).unwrap();
+        let (sky_no_loc, _, _, _) = weather_no_loc.current(None);
+        assert!(sky_no_loc.is_none());
+        let json_no_loc =
+            serde_json::to_value(weather_no_loc.status("tjern", None, theme)).unwrap();
+        assert_eq!(json_no_loc["version"], 1);
+        assert_eq!(json_no_loc["scene_id"], "tjern");
+        assert_eq!(json_no_loc["source"], "met");
+        assert_eq!(json_no_loc["state"], "unavailable");
+        assert!(json_no_loc["latitude"].is_null());
+        assert!(json_no_loc["longitude"].is_null());
+        assert!(json_no_loc["weather"].is_null());
     }
 }

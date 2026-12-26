@@ -169,7 +169,8 @@ def status_smoke(command):
                 assert not path.exists(), 'status appeared before the first REQUEST'
                 request(client)
                 status = json.loads(path.read_bytes())
-                assert (status['version'], status['source'], status['state']) == (1, mode, state)
+                assert (status['version'], status['scene_id'], status['source'], status['state']) == (
+                    1, 'fjord', mode, state)
                 assert (status['latitude'], status['longitude']) == (69.6492, 18.9553)
                 assert status['selected_at_unix'] is None
                 theme = status['theme']
@@ -206,6 +207,38 @@ def status_smoke(command):
                         'reset did not restore the live sky')
         assert not list(Path(cache).iterdir()), 'an offline mode accessed the forecast cache'
     print('Offline and fixture modes: coordinates, hourly and weekly data, wind direction, preview/reset and cleanup OK.')
+
+
+def capabilities_and_auto_smoke(command):
+    with tempfile.TemporaryDirectory(prefix='pixel-weather-test-cap-') as cache:
+        env = dict(os.environ, XDG_CACHE_HOME=cache, PIXEL_WEATHER_MET_USER_AGENT='invalid')
+        probe = subprocess.run([*command, '--capabilities'], capture_output=True, text=True, check=True, env=env)
+        cap = json.loads(probe.stdout)
+        assert cap['auto_scene'] is True
+        assert cap['scenes'] == ['fjord', 'bryggene', 'tjern', 'munkegata', 'new_york']
+        assert not list(Path(cache).iterdir()), '--capabilities touched the cache'
+
+        cases = [
+            ([], 'tjern', (None, None)),
+            (['--lat', '37.5665', '--lon', '126.9780'], 'tjern', (37.5665, 126.978)),
+            (['--lat', '63.4305', '--lon', '10.3951'], 'munkegata', (63.4305, 10.3951)),
+            (['--lat', '59.9139', '--lon', '10.7522'], 'tjern', (59.9139, 10.7522)),
+            (['--lat', '59.9139', '--lon', '10.7522', '--country', 'NO'], 'fjord', (59.9139, 10.7522)),
+        ]
+        for extra, expected_scene, expected_coords in cases:
+            with producer(command, '--status', '--offline', *extra, motif='auto', env=env
+                          ) as (client, _), connect_buffer(client) as pixels:
+                path = Path(f'{client.getpeername()}.json')
+                request(client)
+                first = bytes(pixels)
+                status = json.loads(path.read_bytes())
+                assert status['version'] == 1
+                assert status['scene_id'] == expected_scene
+                assert (status['latitude'], status['longitude']) == expected_coords
+                request(client)
+                assert bytes(pixels) != first, f'auto ({expected_scene}) did not animate'
+        assert not list(Path(cache).iterdir()), 'offline auto mode touched the cache'
+    print('Capabilities probe and auto scene selection: JSON probe, no-location default, Seoul, Trondheim, and country OK.')
 
 
 def sky_color(pixels):
@@ -247,9 +280,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     command = [args.binary.resolve()]
     if args.seconds is None:
-        smoke(command, '--offline', strict=True)
+        smoke(command, '--offline', '--lat', '37.5665', '--lon', '126.9780', strict=True)
         sigterm_smoke(command)
         status_smoke(command)
+        capabilities_and_auto_smoke(command)
     elif args.seconds > 0:
         benchmark(command, args.seconds, '--offline', strict=True)
     else:
